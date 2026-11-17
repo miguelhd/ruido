@@ -1,0 +1,63 @@
+# Ruido
+
+**Ruido** is a custom, audiophile-grade **4-oscillator Schmitt-trigger drone synthesizer firmware** for the **M-VAVE FM-1** (`JieLi AC791N / pi32v2`), engineered specifically as a raw, harmonically rich stereo sound source for external guitar pedals and Eurorack modular systems.
+
+## Core Pillars
+
+1. **Uncompromising Sound Quality:** Unified `4x` oversampled (`176.47 kHz`) signal path modeling CMOS Schmitt-trigger physics (PolyBLEP edges, RC capacitor tilt, thermal drift, and shared power-rail threshold coupling) feeding four dedicated per-oscillator **Dual Series Sallen-Key (`12 dB/oct HPF -> 12 dB/oct LPF`, `OTA -> Silicon-Clamped`) Zero-Delay Feedback filters** and a nonlinear master summing stage.
+2. **Stateless "Zero-Menu" UX + 3-Model Pressure Keybed:** 1:1 encoder-to-oscillator mapping (`Knobs 1-4 = Oscillators 1-4`) paired with 3 swappable 27-key carbon-pill pressure performance keyboards (**`1/3 LIVE MIXER`**, **`2/3 CIRCUIT LAB`**, and **`3/3 RHYTHM LAB`** via `SEL` + `SELECT`) and 42-channel varibright LED modulation.
+3. **Always-On Acoustic Visuals:** Tear-free `240x240` CRT-style rising-edge-triggered oscilloscope rendered continuously via scanline strip compositing, with translucent parameter overlays that gently bloom on touch and dissolve away when idle.
+
+## Repository Layout
+
+```text
+Ruido/
+├── docs/
+│   ├── assets/            # Hardware faceplate reference (fm1-front-panel.png)
+│   ├── ARCHITECTURE.md    # Hardware specs, dual-core split, DSP pipeline & memory budgets
+│   └── ROADMAP.md         # Phased milestones & verification plan
+├── src/                   # 100% platform-agnostic C++17 engine (zero OS/SDK headers)
+│   ├── core/              # Shared lock-free state, parameter slews, HAL interface, fixed types
+│   ├── dsp/               # 4x oversampled Schmitt oscillators, ZDF filters, decimator
+│   └── ui/                # 240x240 RGB565 scanline strip compositor, scope & varibright LED logic
+├── platforms/             # Thin target-specific hardware wrappers
+│   ├── sim/               # Native macOS / WebAssembly simulator (real-time audio + 240x240 UI)
+│   └── fm1/               # M-VAVE FM-1 target (Dinghy HAL, fm1_cpu1 SRAM DSP, SARADC, .fwsc)
+├── tests/                 # Headless DSP unit tests (aliasing, DC offset, filter stability, CPU bounds)
+└── tools/                 # Build scripts, Docker pi32v2 cross-compiler & SysEx flashing utilities
+```
+
+## Quick Start
+
+```bash
+# Run hygiene, DSP, UI, macOS CoreAudio headless, and Wasm V8 verification suites
+make test
+
+# Launch the bit-identical browser simulator at http://127.0.0.1:8080
+make serve
+```
+
+## Building & Flashing M-VAVE FM-1 Hardware (`FM-1_312`)
+
+```bash
+# 1. One-time reproducible linux/amd64 toolchain + fm1-emu Docker image (~450 MB)
+make fm1-image
+
+# 2. Compile build/fm1/ruido.fwsc and run all 5 offline fm1-emu anti-brick & NVS gates
+make fm1-check
+
+# 3. Verify USB-MIDI connection (read-only) and flash over app-only FELUCCA-LOADER-1
+make fm1-info
+make fm1-flash
+```
+
+- **USB Rescue Mode (`Hold OCT-`):** Holding **`OCT-`** while powering on the FM-1 enters standalone USB-MIDI rescue mode before any synthesis or `Core 1` code runs, so an interrupted update can always be resumed with `make fm1-flash`.
+
+## Documentation Index
+
+- **[Technical Architecture](docs/ARCHITECTURE.md)** — Hardware specs, `176.47 kHz` DSP graph, scanline UI renderer, and SRAM/Flash budgets.
+- **[Development Roadmap](docs/ROADMAP.md)** — Step-by-step build and hardware bring-up plan.
+
+## License
+
+Ruido is licensed under the **GNU General Public License v3.0 only (`GPL-3.0-only`)** — see **[LICENSE](LICENSE)** and **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** for full license terms, third-party attributions, and trademark disclaimers.
