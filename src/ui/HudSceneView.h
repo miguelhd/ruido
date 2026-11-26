@@ -11,8 +11,7 @@ namespace ruido {
 inline constexpr std::array<float, kNumSnapshots> kSceneNodeX = {48.0f, 96.0f, 144.0f, 192.0f};
 
 // Container-free scanline-composited Spatial Scene UX overlays (`0 B` framebuffer RAM):
-//  1. `SAVE` 2-step screen (`SCENE ... SAVE` `STORE SCENE >` <-> `SCENE ... DELETE` `< DELETE
-//  SCENE`):
+//  1. `SAVE` 3-step screen (`STORE SCENE >` <-> `< DELETE SCENE >` <-> `< INIT SCENE`):
 //     SEL-matched mode carousel, open 4-slot status columns (`ACTIVE` / `STORED` / `EMPTY`),
 //     shared `topY = 92` 27-key FM-1 diagram + `"SCENE"` bracket (pure blinking on `Keys 9-12`),
 //     and calm 2-line action guidance.
@@ -31,7 +30,7 @@ class HudSceneView {
 
     bool isPresetSceneActive(const HudState& hud) const noexcept {
         return hud.opacity > 0.004f && !hud.shiftHeld && !hud.saveArmed &&
-               !hasPinnedPageOpen(hud) && !hud.snapshotSavedToast && !hud.snapshotDeletedToast &&
+               !hasPinnedPageOpen(hud) && !hasSnapshotResultToast(hud) &&
                hud.mode == HudMode::SnapshotSlot;
     }
 
@@ -43,10 +42,12 @@ class HudSceneView {
     void update(float dtClamped, const HudState& effectiveHud) noexcept;
 
     void compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alpha8,
-                            const HudState& frameHud) const noexcept;
+                            const HudState& frameHud,
+                            void (*coProcYield)() noexcept = nullptr) const noexcept;
 
     void compositePresetSceneStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alpha8,
-                                   const HudState& frameHud) const noexcept;
+                                   const HudState& frameHud,
+                                   void (*coProcYield)() noexcept = nullptr) const noexcept;
 
   private:
     std::array<float, kNumSnapshots> sceneKeyGlow_{};
@@ -54,7 +55,7 @@ class HudSceneView {
     float morphPhase_ = 0.0f;
     uint8_t latchedOccupiedMask_ = 0x0Fu;
     uint8_t latchedSlot_ = 0u;
-    bool latchedDeleteMode_ = false;
+    SavePageMode latchedPageMode_ = SavePageMode::Store;
     bool primed_ = false;
 };
 
