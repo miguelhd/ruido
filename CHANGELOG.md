@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.8.2 (`FM-1_312`) — 2026-12-01
+
+Consistent `SELECT` encoder navigation on the `EDIT` page.
+
+- **Consistent `EDIT` navigation (`LEVEL <-> PAN`):** Turning `SELECT` on the `EDIT` page now steps cleanly between `LEVEL` and `PAN` (matching `HOME`, `FX`, `LFO`, `SEL`, and `SAVE`). `Output Routing` (`STEREO` / `MONO`) is now controlled exclusively in `GLOBAL CONFIG`, preventing accidental stereo-to-mono switches while browsing `PAN`.
+
+User Guide: https://noisexrecords.com/ruido
+
+Questions, ideas, or feedback? Feel free to reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
+
 ## v0.8.1 (`FM-1_312`) — 2026-12-01
 
 Hardware reliability, display calibration, and USB audio/MIDI improvements for the M-VAVE FM-1.
