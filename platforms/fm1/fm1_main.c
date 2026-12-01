@@ -25,6 +25,7 @@ static void ruido_fm1_plat_ota_show(uint32_t step, int32_t code);
 static void ruido_fm1_plat_rescue_show(uint8_t is_flash_ok);
 static void ruido_fm1_plat_uboot_show(void);
 static void ruido_fm1_plat_fault_show(uint32_t vec, uint32_t pc, uint32_t rets);
+#define RUIDO_CUSTOM_UAC_SERVO 1
 #define LCD_IDLE app_idle
 #include "platform_ruido.c"
 
@@ -382,8 +383,8 @@ static void app_audio(int32_t* out, uint32_t n) {
         }
 #endif
         uint32_t free_slots = UA_N - (w - r);
-        uint32_t stream_seq =
-            uac.starts ^ (uac.rate_sets * 0x9E3779B9u) ^ ((uint32_t)uac.ring48 << 31u);
+        uint32_t stream_seq = uac.starts ^ (uac.rate_sets * 0x9E3779B9u) ^
+                              (uac.stalls * 0x85EBCA6Bu) ^ ((uint32_t)uac.ring48 << 31u);
         uint32_t written = ruido_fm1_usb_feed(out, n, uac.ring48, fill, target, ua_ring, UA_N - 1u,
                                               w, free_slots, stream_seq);
         if (written > 0u) {

@@ -152,7 +152,7 @@ def _gate_panel_midi(fwsc_path: pathlib.Path, status_addr: int) -> tuple[list[st
     timed_env = {**os.environ, "FM1_LCD_TIMED": "1"}
     midi_ticks_100bpm = ",".join(f"{t}:midi:f8" for t in range(700, 1450, 25))
     ctrl_keys = (
-        "550-580:SCL,610:enc0:+2,640:enc2:+8,660:pot:900,680-900:n7,"
+        "550-580:SCL,610:enc0:+1,625:enc0:+1,640:enc2:+8,660:pot:900,680-900:n7,"
         f"700:midi:fa,{midi_ticks_100bpm},1050-1080:PLAY"
     )
     ctrl_out = run_cmd(
@@ -488,14 +488,30 @@ def _gate_oct_rescue(
         "16",
     ])
     rsw = parse_dump_words(rescue_status_out)
+    rescue_pa_out = run_cmd([
+        "fm1-emu",
+        "--fwsc",
+        str(fwsc_path),
+        "--ms",
+        "250",
+        "--quiet",
+        "--keys",
+        "0-150:OCTDN",
+        "--dump",
+        "0x50000",
+        "4",
+    ])
+    paw = parse_dump_words(rescue_pa_out)
     if len(bw) < 3 or bw[0] != 0x42475232 or bw[2] != 2:
         errs.append(f"Hold OCT- USB rescue failed bootguard check (got {bw}, expected pending=2)")
     elif len(rsw) < 16 or rsw[0] != 0 or rsw[1] != 0 or rsw[8] != 0:
         errs.append(f"Hold OCT- USB rescue leaked into C++ init or Core 1 (status={rsw})")
+    elif len(paw) < 4 or (paw[3] & 0x04) == 0 or (paw[2] & 0x04) != 0 or (paw[0] & 0x04) != 0:
+        errs.append(f"Hold OCT- USB rescue failed PA2 74HC595 /OE low check (PORTA={paw})")
     else:
         logs.append(
             f"  fm1-emu OCT- Rescue: PASS (bootguard.pending={bw[2]}, "
-            f"cpp_magic={rsw[0]:#x}, audio_blocks={rsw[1]}, c1_blocks={rsw[8]})"
+            f"cpp_magic={rsw[0]:#x}, audio_blocks={rsw[1]}, c1_blocks={rsw[8]}, PA2=LOW)"
         )
     return logs, errs
 

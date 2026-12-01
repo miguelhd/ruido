@@ -22,153 +22,12 @@ from fm1_common import (
     run_cmd,
     write_text_if_changed,
 )
-
-
-def replace_once(src: str, old: str, new: str, label: str) -> str:
-    cnt = src.count(old)
-    if cnt != 1:
-        raise SystemExit(f"[FM-1 FAIL] expected 1 occurrence of {label}, found {cnt}")
-    return src.replace(old, new, 1)
+from fm1_stage_patches import replace_once, stage_hal_and_usb
 
 
 def stage_platform_sources(fw: pathlib.Path) -> None:
-    """Stage `fm1_input_ruido.h`, `usb_ruido.c`, `platform_ruido.c`, and `recovery_ruido.c`."""
-    inp_src = (fw / "hal" / "fm1_input.h").read_text(encoding="utf-8")
-    inp_src = replace_once(
-        inp_src,
-        "#define FM1_DEB_PRESS 2u          /* frames closed in a row: a press (a frame = 11 ticks, ~1.1 ms) */",
-        "#define FM1_DEB_PRESS 3u          /* frames closed in a row: a press (a frame = 11 ticks, ~2.2 ms) */",
-        "fm1_input.h FM1_DEB_PRESS debounce count",
-    )
-    inp_src = replace_once(
-        inp_src,
-        "    fm1__led_lines(0);\n"
-        "    fm1_in.raw[p] = (uint8_t)fm1__rows();          /* column p has been latched one tick (the lines dark) */",
-        "    fm1__led_lines(0);\n"
-        "    if (lit)\n"
-        "        fm1__wait(2u);\n"
-        "    fm1_in.raw[p] = (uint8_t)fm1__rows();          /* column p has been latched one tick (the lines dark) */",
-        "fm1_input.h fm1_input_tick LED turn-off settle",
-    )
-    inp_src = replace_once(
-        inp_src,
-        "static void fm1__frame(void)\n"
-        "{\n"
-        "    uint32_t e;                                    /* (the keys: fm1__keys, as each column is read) */\n"
-        "    for (e = 0; e < FM1_NENC; e++) {               /* quadrature decoder + detents */\n"
-        "        const uint8_t *m = FM1_ENC[e];\n"
-        "        uint32_t cur = ((fm1_in.raw[m[0]] >> m[1]) & 1u) << 1 | ((fm1_in.raw[m[2]] >> m[3]) & 1u);\n"
-        "        uint32_t idx;\n"
-        "        volatile int8_t *sub = &fm1_in.enc_sub[e];\n"
-        "        if (cur != fm1_in.enc_last[e]) {\n"
-        "            fm1_in.enc_last[e] = (uint8_t)cur;\n"
-        "            fm1_in.enc_still[e] = 0;\n"
-        "            continue;\n"
-        "        }\n"
-        "        if (fm1_in.enc_prev[e] == 0xFF) {          /* first frame: the knob rests here */\n"
-        "            fm1_in.enc_prev[e] = (uint8_t)cur;\n"
-        "            fm1_in.enc_rest[e] = (uint8_t)cur;\n"
-        "        }\n"
-        "        if (fm1_in.enc_still[e] < 0xFFFFu && ++fm1_in.enc_still[e] == FM1_REST_FRAMES &&\n"
-        "            cur != fm1_in.enc_rest[e]) {\n"
-        "            fm1_in.enc_rest[e] = (uint8_t)cur;     /* parked ~1 s off the detent state (held at power-on): */\n"
-        "            *sub = 0;                              /* that is the detent. Never a second state (see top) */\n"
-        "        }\n"
-        "        if (cur == fm1_in.enc_prev[e])\n"
-        "            continue;\n"
-        "        idx = (uint32_t)fm1_in.enc_prev[e] << 2 | cur;\n"
-        "        if ((0x4182u >> idx) & 1u)\n"
-        "            (*sub)++;\n"
-        "        else if ((0x2814u >> idx) & 1u)\n"
-        "            (*sub)--;\n"
-        "        else if (*sub > 0)                         /* two states in one sample: a fast turn, */\n"
-        "            *sub = (int8_t)(*sub + 2);             /* the way it was going */\n"
-        "        else if (*sub < 0)\n"
-        "            *sub = (int8_t)(*sub - 2);\n"
-        "        fm1_in.enc_prev[e] = (uint8_t)cur;\n"
-        "        if (*sub > 100 || *sub < -100)\n"
-        "            *sub = 0;                              /* (never off the detent that long) */\n"
-        "        if (cur == fm1_in.enc_rest[e]) {           /* back on the detent: whole cycles, a lost transition */\n"
-        "            int32_t n = *sub < 0 ? -*sub : *sub;   /* or two forgiven (one click = 4 transitions) */\n"
-        "            n = n >= 2 ? (n + 2) / 4 : 0;\n"
-        "            fm1_in.enc_steps[e] = (int16_t)(fm1_in.enc_steps[e] + (*sub < 0 ? -n : n));\n"
-        "            *sub = 0;\n"
-        "        }\n"
-        "    }\n"
-        "    fm1_in.frames++;\n"
-        "}",
-        "static void fm1__frame(void)\n"
-        "{\n"
-        "    uint32_t e;\n"
-        "    for (e = 0; e < FM1_NENC; e++) {\n"
-        "        const uint8_t *m = FM1_ENC[e];\n"
-        "        uint32_t cur = ((fm1_in.raw[m[0]] >> m[1]) & 1u) << 1 | ((fm1_in.raw[m[2]] >> m[3]) & 1u);\n"
-        "        uint32_t idx, raw_prev;\n"
-        "        int32_t s;\n"
-        "        if (fm1_in.enc_prev[e] == 0xFF) {\n"
-        "            fm1_in.enc_prev[e] = (uint8_t)cur;\n"
-        "            fm1_in.enc_rest[e] = (uint8_t)cur;\n"
-        "            fm1_in.enc_last[e] = (uint8_t)cur;\n"
-        "            fm1_in.enc_still[e] = 0;\n"
-        "            continue;\n"
-        "        }\n"
-        "        raw_prev = fm1_in.enc_last[e] & 3u;\n"
-        "        if (cur != raw_prev) {\n"
-        "            fm1_in.enc_last[e] = (uint8_t)cur;\n"
-        "            fm1_in.enc_still[e] = 0;\n"
-        "            continue;\n"
-        "        }\n"
-        "        if (cur == fm1_in.enc_prev[e]) {\n"
-        "            if (fm1_in.enc_still[e] < 0xFFFFu)\n"
-        "                fm1_in.enc_still[e]++;\n"
-        "            if (fm1_in.enc_still[e] == FM1_REST_FRAMES && cur != fm1_in.enc_rest[e]) {\n"
-        "                fm1_in.enc_rest[e] = (uint8_t)cur;\n"
-        "                fm1_in.enc_sub[e] = 0;\n"
-        "            }\n"
-        "            continue;\n"
-        "        }\n"
-        "        fm1_in.enc_still[e] = 0;\n"
-        "        idx = (uint32_t)fm1_in.enc_prev[e] << 2 | cur;\n"
-        "        fm1_in.enc_prev[e] = (uint8_t)cur;\n"
-        "        s = fm1_in.enc_sub[e];\n"
-        "        if ((0x4182u >> idx) & 1u) {\n"
-        "            s++;\n"
-        "        } else if ((0x2814u >> idx) & 1u) {\n"
-        "            s--;\n"
-        "        } else if (s > 0) {\n"
-        "            s += 2;\n"
-        "        } else if (s < 0) {\n"
-        "            s -= 2;\n"
-        "        }\n"
-        "        if (cur == fm1_in.enc_rest[e]) {\n"
-        "            int32_t mag = s < 0 ? -s : s;\n"
-        "            int32_t d = mag >= 3 ? (mag + 1) / 4 : 0;\n"
-        "            if (d != 0)\n"
-        "                fm1_in.enc_steps[e] = (int16_t)(fm1_in.enc_steps[e] + (s < 0 ? -d : d));\n"
-        "            s = 0;\n"
-        "        } else if (s >= 4) {\n"
-        "            fm1_in.enc_steps[e] = (int16_t)(fm1_in.enc_steps[e] + (s / 4));\n"
-        "            s %= 4;\n"
-        "        } else if (s <= -4) {\n"
-        "            fm1_in.enc_steps[e] = (int16_t)(fm1_in.enc_steps[e] - ((-s) / 4));\n"
-        "            s = -((-s) % 4);\n"
-        "        }\n"
-        "        fm1_in.enc_sub[e] = (int8_t)s;\n"
-        "    }\n"
-        "    fm1_in.frames++;\n"
-        "}",
-        "fm1_input.h fm1__frame encoder decoder",
-    )
-    write_text_if_changed(GEN_DIR / "fm1_input_ruido.h", inp_src)
-
-    usb_src = (fw / "src" / "usb.c").read_text(encoding="utf-8")
-    usb_src = replace_once(
-        usb_src,
-        "static const uint8_t STR2[] = {16, 3, 'F', 0, 'e', 0, 'l', 0, 'u', 0, 'c', 0, 'c', 0, 'a', 0};",
-        "static const uint8_t STR2[] = {22, 3, 'R', 0, 'u', 0, 'i', 0, 'd', 0, 'o', 0, ' ', 0, 'F', 0, 'M', 0, '-', 0, '1', 0};",
-        "usb.c STR2 USB product string descriptor",
-    )
-    write_text_if_changed(GEN_DIR / "usb_ruido.c", usb_src)
+    """Stage HAL/USB patches plus `recovery_ruido.c` and `platform_ruido.c`."""
+    stage_hal_and_usb(fw)
 
     rec_src = (fw / "src" / "recovery.c").read_text(encoding="utf-8")
     rec_src = replace_once(
@@ -238,6 +97,18 @@ def stage_platform_sources(fw: pathlib.Path) -> None:
         '#include "fm1_input.h"',
         '#include "fm1_input_ruido.h"',
         "fm1_input.h include",
+    )
+    plat_src = replace_once(
+        plat_src,
+        '#include "lcd.c"',
+        '#include "lcd_ruido.c"',
+        "lcd.c include",
+    )
+    plat_src = replace_once(
+        plat_src,
+        '#include "fm1_flash.h"',
+        '#include "fm1_flash_ruido.h"',
+        "fm1_flash.h include",
     )
     plat_src = replace_once(
         plat_src,
@@ -332,14 +203,14 @@ def stage_platform_sources(fw: pathlib.Path) -> None:
         "            o[i] <<= 7;\n"
         "        fm1_audio_ack_half();",
         "        for (i = 0; i < HALF_WORDS; i++)\n"
-        "            o[i] <<= 7;\n"
+        "            o[i] = (int32_t)((uint32_t)o[i] << 8u);\n"
         "        for (i = 0; i < HALF_WORDS * sizeof(int32_t); i += 32u) {\n"
         "            const char *dl = (const char *)o + i;\n"
         '            __asm__ volatile("flushinv [%0]" ::"r"(dl) : "memory");\n'
         "        }\n"
         '        __asm__ volatile("ssync\\n\\tcsync" ::: "memory");\n'
         "        fm1_audio_ack_half();",
-        "fm1_alnk0_irq abuf D-Cache flush before DMA handoff",
+        "fm1_alnk0_irq abuf <<8 scaling and D-Cache flush before DMA handoff",
     )
     plat_src = replace_once(
         plat_src,
@@ -354,6 +225,31 @@ def stage_platform_sources(fw: pathlib.Path) -> None:
         "    if (boot_mode == BOOT_ROM)\n"
         "        boot_mode = BOOT_RECOVERY;",
         "fm1_cstart boot_mode BOOT_ROM fallback",
+    )
+    plat_src = replace_once(
+        plat_src,
+        "    flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());\n"
+        "#endif\n"
+        "    ota_boot_cleanup();",
+        "    flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());\n"
+        "    if (flash_ok) {\n"
+        "        /* Read 64-bit SPI NOR UID while IRQs stay disabled in fm1_cstart (no premature sti). */\n"
+        "        uint8_t uid[8] = {0};\n"
+        "        uint32_t ui;\n"
+        "        int any_nonzero = 0, any_nonff = 0;\n"
+        "        (void)FL_FAR(fl_uid_ram)(uid);\n"
+        "        for (ui = 0; ui < 8u; ui++) {\n"
+        "            if (uid[ui] != 0x00u)\n"
+        "                any_nonzero = 1;\n"
+        "            if (uid[ui] != 0xFFu)\n"
+        "                any_nonff = 1;\n"
+        "        }\n"
+        "        if (any_nonzero && any_nonff)\n"
+        "            usb_set_serial_uid(uid);\n"
+        "    }\n"
+        "#endif\n"
+        "    ota_boot_cleanup();",
+        "platform usb_set_serial_uid from SPI NOR 0x4B UID",
     )
     if "draw_text_box(" in plat_src:
         raise SystemExit("[FM-1 FAIL] platform_ruido.c still calls draw_text_box")
@@ -387,15 +283,141 @@ def build_loader(
     fw = dinghy_dir / "firmware"
     ldr_src = fw / "loader"
 
+    ldr_core_text = (ldr_src / "ldr_core.c").read_text(encoding="utf-8")
+    ldr_core_text = replace_once(
+        ldr_core_text,
+        "static int ldr_pass(void)\n"
+        "{\n"
+        "    static uint8_t hdr[0x400], sec[0x1000], cur[0x1000];\n"
+        "    uint32_t i, k, fl_off, fl_size, ota_off, ota_len, key, s, n, want, crc = 0, done = 0;",
+        "static int ldr_write_sec(uint32_t s, const uint8_t *sec, uint8_t *cur, uint32_t pre_erased)\n"
+        "{\n"
+        "    uint32_t tries, k;\n"
+        "    for (tries = 0; tries < 2u; tries++) {\n"
+        "        if ((tries > 0u || !pre_erased) && ldr_erase(s))\n"
+        "            return -9;\n"
+        "        for (k = 0; k < 0x1000u; k += 256u)\n"
+        "            if (ldr_prog(s + k, sec + k, 256))\n"
+        "                return -10;\n"
+        "        if (ldr_fread(s, cur, 0x1000u))\n"
+        "            return -8;\n"
+        "        if (ota_memeq(sec, cur, 0x1000u))\n"
+        "            return 0;\n"
+        "    }\n"
+        "    return -11;                                  /* verify failed twice */\n"
+        "}\n"
+        "\n"
+        "static int ldr_pass(void)\n"
+        "{\n"
+        "    static uint8_t hdr[0x400], sec[0x1000], cur[0x1000];\n"
+        "    uint32_t i, k, fl_off, fl_size, ota_off, ota_len, key, s, n, want, crc = 0, done = 0;\n"
+        "    uint32_t write_sec0 = 0, sec0_erased = 0;\n"
+        "    uint16_t sec0_crc = 0;",
+        "ldr_core.c ldr_write_sec + sec0 state tracking",
+    )
+    ldr_core_text = replace_once(
+        ldr_core_text,
+        "        if (!ota_memeq(sec, cur, 0x1000u)) {\n"
+        "            uint32_t tries;\n"
+        "            for (tries = 0; tries < 2u; tries++) {\n"
+        "                if (ldr_erase(s))\n"
+        "                    return -9;\n"
+        "                for (k = 0; k < 0x1000u; k += 256u)\n"
+        "                    if (ldr_prog(s + k, sec + k, 256))\n"
+        "                        return -10;\n"
+        "                if (ldr_fread(s, cur, 0x1000u))\n"
+        "                    return -8;\n"
+        "                if (ota_memeq(sec, cur, 0x1000u))\n"
+        "                    break;\n"
+        "            }\n"
+        "            if (tries == 2u)\n"
+        "                return -11;                              /* verify failed twice */\n"
+        "        }\n"
+        "        done += 0x1000u;\n"
+        "        ldr_progress(done, LDR_APP_HI - LDR_APP_LO);",
+        "        if (!ota_memeq(sec, cur, 0x1000u)) {\n"
+        "            if (s == LDR_APP_LO) {\n"
+        "                /* Erase first app sector (0x4000) before touching 0x5000+ so an interrupted\n"
+        "                 * update never leaves stale entry code paired with half-written bodies. */\n"
+        "                uint32_t all_ff = 1u;\n"
+        "                sec0_crc = ota_crc16(sec, 0x1000u, 0);\n"
+        "                for (k = 0; k < 0x1000u; k++) {\n"
+        "                    if (cur[k] != 0xFFu) {\n"
+        "                        all_ff = 0u;\n"
+        "                        break;\n"
+        "                    }\n"
+        "                }\n"
+        "                if (!all_ff && ldr_erase(LDR_APP_LO))\n"
+        "                    return -9;\n"
+        "                sec0_erased = 1u;\n"
+        "                write_sec0 = 1u;\n"
+        "            } else if ((rc = ldr_write_sec(s, sec, cur, 0u)) != 0) {\n"
+        "                return rc;\n"
+        "            }\n"
+        "        }\n"
+        "        if (s != LDR_APP_LO || !write_sec0) {\n"
+        "            done += 0x1000u;\n"
+        "            ldr_progress(done, LDR_APP_HI - LDR_APP_LO);\n"
+        "        }",
+        "ldr_core.c erase 0x4000 first defer program",
+    )
+    ldr_core_text = replace_once(
+        ldr_core_text,
+        "    if (crc != want)\n"
+        "        return LDR_EBADPKG;\n"
+        "    for (i = 0; i < 4u; i++)",
+        "    if (crc != want)\n"
+        "        return LDR_EBADPKG;\n"
+        "    if (write_sec0) {\n"
+        "        /* Re-read and verify 0x4000 CRC against pass 1 before final flash commit. */\n"
+        "        for (k = 0; k < 0x1000u; k += 512u)\n"
+        "            if (ota_read(fl_off + LDR_APP_LO + k, sec + k, 512))\n"
+        "                return -7;\n"
+        "        if (ota_crc16(sec, 0x1000u, 0) != sec0_crc)\n"
+        "            return LDR_EBADPKG;\n"
+        "        if ((rc = ldr_write_sec(LDR_APP_LO, sec, cur, sec0_erased)) != 0)\n"
+        "            return rc;\n"
+        "        done += 0x1000u;\n"
+        "        ldr_progress(done, LDR_APP_HI - LDR_APP_LO);\n"
+        "    }\n"
+        "    for (i = 0; i < 4u; i++)",
+        "ldr_core.c program 0x4000 last after CRC",
+    )
+    write_text_if_changed(LDR_DIR / "ldr_core_ruido.c", ldr_core_text)
+
     ldr_c_text = (ldr_src / "loader.c").read_text(encoding="utf-8")
     if ldr_c_text.count('#include "../src/') < 3:
         raise SystemExit("[FM-1 FAIL] unexpected ../src/ includes in loader.c")
     ldr_c_text = ldr_c_text.replace('#include "../src/', '#include "')
     ldr_c_text = replace_once(
         ldr_c_text,
+        '#include "fm1_flash.h"',
+        '#include "fm1_flash_ruido.h"',
+        "loader.c fm1_flash.h include",
+    )
+    ldr_c_text = replace_once(
+        ldr_c_text,
+        '#include "usb.c"',
+        '#include "usb_ruido.c"',
+        "loader.c usb.c include",
+    )
+    ldr_c_text = replace_once(
+        ldr_c_text,
+        '#include "lcd.c"',
+        '#include "lcd_ruido.c"',
+        "loader.c lcd.c include",
+    )
+    ldr_c_text = replace_once(
+        ldr_c_text,
         '#include "ldr_screen.c"',
         '#include "fm1_ldr_screen.h"',
         "loader.c ldr_screen.c include",
+    )
+    ldr_c_text = replace_once(
+        ldr_c_text,
+        '#include "ldr_core.c"',
+        '#include "ldr_core_ruido.c"',
+        "loader.c ldr_core.c include",
     )
     staged_ldr_c = LDR_DIR / "loader_ruido.c"
     write_text_if_changed(staged_ldr_c, ldr_c_text)
@@ -409,8 +431,9 @@ def build_loader(
         "-fno-builtin",
         "-Wall",
         "-Wno-unused-function",
-        "-DLCD_BAUD=1u",
         f"-I{FM1_DIR}",
+        f"-I{GEN_DIR}",
+        f"-I{LDR_DIR}",
         f"-I{ldr_src}",
         f"-I{fw / 'hal'}",
         f"-I{fw / 'src'}",
