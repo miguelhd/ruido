@@ -299,10 +299,11 @@ inline float computeLiveLfoARateHz(const VoiceParams& vp, float lfoBRaw) noexcep
                : vp.lfoRateHz;
 }
 
-inline float computeLiveVoicePitchHz(const VoiceParams& vp, float lfoARaw, float lfoBRaw) noexcept {
+inline float computeLiveVoicePitchHz(const VoiceParams& vp, float lfoARaw, float lfoBRaw,
+                                     float midiFreqOverrideHz = 0.0f) noexcept {
+    const float baseHz = (midiFreqOverrideHz > 0.0f) ? midiFreqOverrideHz : vp.frequencyHz;
     const float dA = computeLiveLfoADepth(vp, lfoBRaw);
-    float hz = (vp.lfoTarget == LfoTarget::Pitch) ? applyLfoPitchHz(vp.frequencyHz, dA, lfoARaw)
-                                                  : vp.frequencyHz;
+    float hz = (vp.lfoTarget == LfoTarget::Pitch) ? applyLfoPitchHz(baseHz, dA, lfoARaw) : baseHz;
     if (vp.lfoBTarget == LfoTarget::Pitch) {
         hz = applyLfoPitchHz(hz, vp.lfoBDepth, lfoBRaw);
     }

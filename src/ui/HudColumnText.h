@@ -242,13 +242,22 @@ inline void formatColumnRoleAndValue(const EngineControlState& control, const Hu
     switch (hud.knobBank) {
     case KnobBankMode::Frequency: {
         const VoiceParams& vp = control.voices[k];
-        size_t p = appendStr(roleLbl, 0u, roleCap, "OSC ");
-        appendUInt(roleLbl, p, roleCap, static_cast<uint32_t>(k + 1u));
+        const float midiHz = control.midi.voiceFreqHz[k];
         const float pMul = computeVoicePitchRatio(control.voicePressure[k], pitchMode) *
                            control.keyMod.voicePitchMul[k];
-        formatCompactHz(
-            valStr, valCap,
-            clampf(computeLiveVoicePitchHz(vp, lfoA, lfoB) * pMul, 0.005f, kAudioFreqMaxHz * 4.0f));
+        const float liveHz = clampf(computeLiveVoicePitchHz(vp, lfoA, lfoB, midiHz) * pMul, 0.005f,
+                                    kAudioFreqMaxHz * 4.0f);
+        if (midiHz > 0.0f) {
+            char noteBuf[8]{};
+            formatMidiNoteFromHz(noteBuf, sizeof(noteBuf), midiHz);
+            size_t p = appendUInt(roleLbl, 0u, roleCap, static_cast<uint32_t>(k + 1u));
+            p = appendStr(roleLbl, p, roleCap, " ");
+            appendStr(roleLbl, p, roleCap, noteBuf);
+        } else {
+            size_t p = appendStr(roleLbl, 0u, roleCap, "OSC ");
+            appendUInt(roleLbl, p, roleCap, static_cast<uint32_t>(k + 1u));
+        }
+        formatCompactHz(valStr, valCap, liveHz);
         break;
     }
     case KnobBankMode::PulseWidth: {

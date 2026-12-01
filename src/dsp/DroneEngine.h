@@ -102,6 +102,7 @@ class DroneEngineCore {
 
     StereoHalfBandDecimator4x decimator_{};
     float baseSampleRate_ = kBaseSampleRate;
+    float invBaseSampleRate_ = 1.0f / kBaseSampleRate;
     float oversampledRate_ = kOversampledRate;
     float invOversampledRate_ = kInvOversampledRate;
     float hzToBasePhaseU32_ = 4294967296.0f / kBaseSampleRate;
@@ -144,6 +145,14 @@ class DroneEngineCore {
     const EngineControlState* lastControlPtr_ = nullptr;
     uint32_t lastControlSeq_ = 0u;
     float prevStutterEdgeSec_ = -1.0f;
+    std::array<float, kNumOscillators> midiLpgEnv_{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, kNumOscillators> midiLpgPeak_{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, kNumOscillators> midiLpgDecaySec_{0.12f, 0.12f, 0.12f, 0.12f};
+    std::array<uint8_t, kNumOscillators> lastMidiStrikeSeq_{0u, 0u, 0u, 0u};
+    uint8_t midiLpgAttackMask_ = 0u;
+    uint8_t midiGatedMask_ = 0u;
+    uint8_t midiGateHeldMask_ = 0u;
+    uint8_t midiPingMask_ = 0u;
     uint8_t silentFilterMask_ = 0u;
     bool stasisFreeze_ = false;
 

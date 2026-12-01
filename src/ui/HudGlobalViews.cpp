@@ -180,8 +180,10 @@ void HudGlobalViews::update(float dtClamped, const EngineControlState& control,
             snapCoupling ? 1.0f : (1.0f - fastExpNeg(dtClamped * (1.0f / 0.028f)));
         const float alphaGate =
             snapCoupling ? 1.0f : (1.0f - fastExpNeg(dtClamped * (1.0f / 0.004f)));
+        const float baseCpl = clampf(control.global.circuitCoupling, 0.0f, 1.0f);
+        const float ccCpl = clampf(control.midi.ccRailCoupling, 0.0f, 1.0f);
         const float effCoupling =
-            clampf(control.global.circuitCoupling + control.keyMod.overloadSurge, 0.0f, 1.0f);
+            clampf(baseCpl + (1.0f - baseCpl) * ccCpl + control.keyMod.overloadSurge, 0.0f, 1.0f);
         const float effChaos =
             (effCoupling > 0.45f) ? smoothstep01((effCoupling - 0.45f) * (1.0f / 0.55f)) : 0.0f;
         couplingSmooth_ = slewScalar(couplingSmooth_, effCoupling, alphaCpl, 0.002f);
@@ -200,7 +202,9 @@ void HudGlobalViews::update(float dtClamped, const EngineControlState& control,
             const float maxDriftOct = dAmt * (0.018f + 0.082f * dAmt * dAmt);
             const float driftMul = fastExp2(clampf(voiceDriftNorm[v], -1.0f, 1.0f) * maxDriftOct);
             liveHz[v] =
-                clampf(computeLiveVoicePitchHz(vp, lfoA, lfoB) * pMul * driftMul, 0.5f, 20000.0f);
+                clampf(computeLiveVoicePitchHz(vp, lfoA, lfoB, control.midi.voiceFreqHz[v]) * pMul *
+                           driftMul,
+                       0.5f, 20000.0f);
 
             const VoiceCircuitState vc = evaluateVoiceCircuit(control, v, stutterGateMask);
             voiceMuted[v] = vc.isMuted || !control.global.masterRun;

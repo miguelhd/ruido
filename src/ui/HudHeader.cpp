@@ -183,9 +183,9 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
             size_t lp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
             appendUInt(out.leftSuffix, lp, sizeof(out.leftSuffix), static_cast<uint32_t>(kv + 1u));
             const float pitchMul = computeVoicePitchRatio(control.voicePressure[kv], hdrPitchMode);
-            const float liveHz =
-                computeLiveVoicePitchHz(control.voices[kv], lfoOutput[lfoBankIndex(kv, 0u)],
-                                        lfoOutput[lfoBankIndex(kv, 1u)]);
+            const float liveHz = computeLiveVoicePitchHz(
+                control.voices[kv], lfoOutput[lfoBankIndex(kv, 0u)],
+                lfoOutput[lfoBankIndex(kv, 1u)], control.midi.voiceFreqHz[kv]);
             voiceLiveHz = liveHz * pitchMul;
             appendPrecisionHz(out.rightText, 0u, sizeof(out.rightText), voiceLiveHz);
         }

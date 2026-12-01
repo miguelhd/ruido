@@ -30,6 +30,8 @@ void RuidoController::performFactoryReset() noexcept {
     hud_.homeTarget = HomeTarget::Frequency;
     editRememberPan_ = false;
     midiClock_.reset();
+    midiNotes_.reset();
+    midiNotes_.syncConfig(hud_.config);
     keyboard_.reset();
     keyboard_.syncConfig(hud_.config);
     snapshots_.reset();
@@ -55,6 +57,7 @@ void RuidoController::performCleanInit() noexcept {
     editRememberPan_ = false;
     keyboard_.reset();
     keyboard_.syncConfig(hud_.config);
+    midiNotes_.syncConfig(hud_.config);
     snapshots_.resetEmpty(state_);
     snapshots_.syncHud(hud_);
     ledSmooth_.reset(state_);

@@ -175,13 +175,37 @@ struct KeyboardModState {
     bool stasisFreeze = false;    // DSP modulation freeze flag (unit-test & engine stasis hook)
 };
 
-// Complete patch state + momentary SARADC finger-pressure modulation from Core 0 -> Core 1.
+// Non-destructive modular MIDI voice & CC performance overlay (Core 0 -> Core 1).
+// Never mutates stored `VoiceParams::frequencyHz` or dirties `Scenes 1-4`.
+struct MidiControlState {
+    // Per-voice MIDI pitch override in Hz (`> 0.0f` replaces `voices[i].frequencyHz`)
+    std::array<float, kNumOscillators> voiceFreqHz{0.0f, 0.0f, 0.0f, 0.0f};
+    // Per-voice MIDI LPG strike velocity [0.0, 1.0] (drives amplitude + MS-20 LPF bloom)
+    std::array<float, kNumOscillators> voiceVelocity{0.0f, 0.0f, 0.0f, 0.0f};
+    // Per-voice MIDI filter brightness mod [0.0, 1.0] (Mod Wheel CC 1 / Aftertouch)
+    std::array<float, kNumOscillators> voiceFilterMod{0.0f, 0.0f, 0.0f, 0.0f};
+    // Per-voice MIDI LPG vactrol release/decay time constant in seconds [0.015f, 1.50f] (CC 72)
+    std::array<float, kNumOscillators> voiceDecaySec{0.12f, 0.12f, 0.12f, 0.12f};
+    // Monotonic per-voice Note On strike counter so even 2 ms modular triggers fire full LPG ring
+    std::array<uint8_t, kNumOscillators> voiceStrikeSeq{0u, 0u, 0u, 0u};
+    // Global sequencer CC performance overlays (non-destructive, combined with keybed macros)
+    float ccRailCoupling = 0.0f; // CC 70 [0, 1] -> additive rail coupling boost
+    float ccFilterScream = 0.0f; // CC 71 [0, 1] -> additive Korg35 resonance / scream
+    float ccLowPassDrop = 0.0f;  // CC 74 [0, 1] -> 0 = open (default), 1 = closed LPF curtain
+    uint8_t gateHeldMask = 0u;   // Bit v = voice currently gated/sustained open by MIDI
+    uint8_t gatedVoiceMask = 0u; // Bit v = voice running in gated/pinged LPG mode
+    uint8_t pingVoiceMask = 0u;  // Bit v = one-shot trigger ping (auto-decays after peak)
+    uint8_t reserved = 0u;
+};
+
+// Complete patch state + momentary SARADC finger-pressure & modular MIDI modulation (Core 0 -> 1).
 struct EngineControlState {
     std::array<VoiceParams, kNumOscillators> voices{};
     GlobalParams global{};
     // Per-voice MS-20 formant/LPG pressure in [0.0, 1.0] (driven by KeyboardEngine)
     std::array<float, kNumOscillators> voicePressure{0.0f, 0.0f, 0.0f, 0.0f};
     KeyboardModState keyMod{};
+    MidiControlState midi{};
 
     static EngineControlState makeDefault() noexcept {
         EngineControlState s{};
@@ -212,11 +236,20 @@ struct EngineControlState {
     }
 };
 
+inline constexpr float effectiveVoiceBaseHz(const EngineControlState& state,
+                                            size_t voiceIdx) noexcept {
+    const size_t v = voiceIdx & 3u;
+    return (state.midi.voiceFreqHz[v] > 0.0f) ? state.midi.voiceFreqHz[v]
+                                              : state.voices[v].frequencyHz;
+}
+
 // Verify lock-free atomic & POD bus invariants mandated by src/core/AGENTS.md & src/dsp/AGENTS.md
 static_assert(__is_trivially_copyable(VoiceParams), "VoiceParams must remain trivially copyable");
 static_assert(__is_trivially_copyable(GlobalParams), "GlobalParams must remain trivially copyable");
 static_assert(__is_trivially_copyable(KeyboardModState),
               "KeyboardModState must remain trivially copyable");
+static_assert(__is_trivially_copyable(MidiControlState),
+              "MidiControlState must remain trivially copyable");
 static_assert(__is_trivially_copyable(EngineControlState),
               "EngineControlState must remain trivially copyable for lock-free bus");
 static_assert(std::atomic<uint32_t>::is_always_lock_free,

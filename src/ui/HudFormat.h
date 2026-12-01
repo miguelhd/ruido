@@ -3,6 +3,7 @@
 #include "core/Config.h"
 #include "core/DspMath.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -188,6 +189,30 @@ inline void formatClockBpm(char* buf, size_t cap, float bpm, bool midiSynced,
     const auto bpmInt = static_cast<uint32_t>(clamped + 0.5f);
     const size_t p = appendUInt(buf, 0u, cap, bpmInt);
     appendStr(buf, p, cap, " BPM");
+}
+
+// Convert frequency in Hz to compact 12-TET note name ("C-1".."G9") with zero <cmath>.
+inline void formatMidiNoteFromHz(char* buf, size_t cap, float hz) noexcept {
+    static constexpr std::array<const char*, 12> kNoteNames = {
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    };
+    const float f = clampf(hz, 8.1758f, 12543.85f);
+    const float midiF = 69.0f + 12.0f * fastLog2(f * (1.0f / 440.0f));
+    int midiNote = static_cast<int>(midiF + 0.5f);
+    if (midiNote < 0) {
+        midiNote = 0;
+    } else if (midiNote > 127) {
+        midiNote = 127;
+    }
+    const int semi = midiNote % 12;
+    const int octave = (midiNote / 12) - 1;
+    size_t p = appendStr(buf, 0u, cap, kNoteNames[static_cast<size_t>(semi)]);
+    if (octave < 0) {
+        p = appendStr(buf, p, cap, "-");
+        appendUInt(buf, p, cap, static_cast<uint32_t>(-octave));
+    } else {
+        appendUInt(buf, p, cap, static_cast<uint32_t>(octave));
+    }
 }
 
 } // namespace ruido

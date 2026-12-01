@@ -52,6 +52,7 @@ UI_SRCS := \
 	src/core/KeyboardRhythmLab.cpp \
 	src/core/KeyboardEngine.cpp \
 	src/core/LedEngine.cpp \
+	src/core/MidiNoteEngine.cpp \
 	src/core/SnapshotCodec.cpp \
 	src/core/SnapshotBank.cpp \
 	src/core/SnapshotMorph.cpp \

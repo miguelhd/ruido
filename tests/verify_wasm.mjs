@@ -11,7 +11,7 @@ const wasmPath = new URL('../platforms/sim/web/ruido.wasm', import.meta.url);
 const bytes = fs.readFileSync(wasmPath);
 // Unlinked `-O3 -c` Wasm object includes `.linking` + `.reloc.*` sections (FM-1 `.fwsc` < 600 KiB
 // XIP ceiling is enforced separately in `platforms/fm1/build_fm1.py`).
-assert.ok(bytes.length > 4096 && bytes.length < 720000, `Unexpected wasm size: ${bytes.length}`);
+assert.ok(bytes.length > 4096 && bytes.length < 768000, `Unexpected wasm size: ${bytes.length}`);
 
 const mod = await WebAssembly.compile(bytes);
 const imports = WebAssembly.Module.imports(mod);
@@ -634,11 +634,20 @@ assert.equal(f32[summaryIdx + WASM_SUMMARY.MASTER_RUN], 0.0);
 ex.wasm_ui_midi_realtime(0xFA, 7.1); // Start in RUN/STOP mode resumes masterRun
 ex.wasm_ui_tick_and_render(0.02);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MASTER_RUN], 1.0);
-// Restore OMNI & OFF and close GLOBAL CONFIG
+// Restore OMNI & OFF and exercise Row 7 (`MIDI Notes In`) + `wasm_ui_midi_message`
 ex.wasm_ui_button(7, 1);
 ex.wasm_ui_button(7, 0);
 ex.wasm_ui_encoder(2, -12); // Row 6: MIDI CHANNEL IN -> OMNI
-ex.wasm_ui_encoder(0, -4);  // Row 5: MIDI TRANSPORT IN
+ex.wasm_ui_encoder(0, 4);   // Row 7: MIDI NOTES IN
+assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 0.0);
+ex.wasm_ui_encoder(2, 16);  // Select POLY HOCKET (4)
+assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 4.0);
+ex.wasm_ui_midi_message(0x90, 69, 100); // A4 Note On -> triggers voice 0 cleanly
+assert.equal(ex.wasm_ui_consume_dirty(), 1);
+ex.wasm_ui_midi_message(0x80, 69, 0);   // A4 Note Off
+ex.wasm_ui_encoder(2, -16); // Restore MIDI NOTES IN -> OFF
+assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 0.0);
+ex.wasm_ui_encoder(0, -8);  // Row 5: MIDI TRANSPORT IN
 ex.wasm_ui_encoder(2, -8);  // RUN/STOP -> OFF
 ex.wasm_ui_button(7, 1);
 ex.wasm_ui_button(7, 0);

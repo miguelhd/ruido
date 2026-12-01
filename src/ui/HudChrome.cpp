@@ -94,7 +94,8 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
             const VoiceParams& vp = control.voices[k];
             const float pMul = computeVoicePitchRatio(control.voicePressure[k], pitchMode) *
                                control.keyMod.voicePitchMul[k];
-            const float lfoHz = computeLiveVoicePitchHz(vp, lfoA, lfoB);
+            const float lfoHz =
+                computeLiveVoicePitchHz(vp, lfoA, lfoB, control.midi.voiceFreqHz[k]);
             const float norm = normalizeOscFreqIndicator01(lfoHz * pMul);
             tgtSigned = 2.0f * norm - 1.0f;
             break;

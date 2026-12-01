@@ -36,9 +36,9 @@ inline VoiceCircuitState evaluateVoiceCircuit(const EngineControlState& state, s
     const float pitchMode = state.global.pitchPressureMode ? 1.0f : 0.0f;
     const float p = clampf(state.voicePressure[v], 0.0f, 1.0f);
 
-    const float effHz =
-        clampf(vp.frequencyHz * computeVoicePitchRatio(p, pitchMode) * km.voicePitchMul[v],
-               kAudioFreqMinHz * 0.25f, kAudioFreqMaxHz * 4.0f);
+    const float baseHz = effectiveVoiceBaseHz(state, v);
+    const float effHz = clampf(baseHz * computeVoicePitchRatio(p, pitchMode) * km.voicePitchMul[v],
+                               kAudioFreqMinHz * 0.25f, kAudioFreqMaxHz * 4.0f);
     const float subAudioBlend =
         1.0f - smoothstep01((fastLog2(effHz) - kSubAudioLoOct) * kInvSubAudioSpanOct);
 
@@ -108,7 +108,7 @@ inline float evaluateVoiceSoundLedSteady(const EngineControlState& state,
     if (km.soloMask != 0u && ((km.soloMask & bit) == 0u)) {
         return 0.0f;
     }
-    return (vp.frequencyHz < 20.0f) ? 0.50f : 0.80f;
+    return (effectiveVoiceBaseHz(state, v) < 20.0f) ? 0.50f : 0.80f;
 }
 
 } // namespace ruido

@@ -122,6 +122,7 @@ void RuidoController::handleConfigEncoder(EncoderId encoder, int32_t ticks,
     if (globalConfigSetIndex(item, nextVal, hud_.config, state_.global)) {
         settingsDirty_ = true;
         keyboard_.syncConfig(hud_.config);
+        midiNotes_.syncConfig(hud_.config);
         snapshots_.cancelMomentaryIfActive(state_);
         snapshots_.syncHud(hud_);
         (void)syncClockState();
@@ -288,25 +289,16 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             latchSwitchHud(hudModeForHomeTarget(hud_.homeTarget), ButtonId::Home);
             return;
         }
-        if (hud_.editPageOpen) {
+        if (hud_.editPageOpen || hud_.panPageOpen) {
+            const int32_t curPage = hud_.panPageOpen ? 1 : 0;
+            const int32_t nextPage = stepClampedDetent(curPage, 1, ticks, rate, selectTickAccum_);
+            const bool toPan = (nextPage > 0);
+            hud_.editPageOpen = !toPan;
+            hud_.panPageOpen = toPan;
+            editRememberPan_ = toPan;
             targetTickAccum_ = 0;
-            hud_.knobBank = KnobBankMode::Amplitude;
-            latchSwitchHud(HudMode::Amplitude, ButtonId::Edit);
-            return;
-        }
-        if (hud_.panPageOpen) {
-            const int32_t curIdx =
-                globalConfigGetIndex(ConfigItemId::OutputRouting, hud_.config, state_.global);
-            const int32_t nextIdx =
-                stepClampedDetent(curIdx, globalConfigMaxIndex(ConfigItemId::OutputRouting), ticks,
-                                  rate, selectTickAccum_);
-            if (globalConfigSetIndex(ConfigItemId::OutputRouting, nextIdx, hud_.config,
-                                     state_.global)) {
-                settingsDirty_ = true;
-                publishState();
-            }
-            hud_.knobBank = KnobBankMode::Panning;
-            latchSwitchHud(HudMode::Panning, ButtonId::Edit);
+            hud_.knobBank = toPan ? KnobBankMode::Panning : KnobBankMode::Amplitude;
+            latchSwitchHud(toPan ? HudMode::Panning : HudMode::Amplitude, ButtonId::Edit);
             return;
         }
         hud_.lastEncoder = EncoderId::Select;

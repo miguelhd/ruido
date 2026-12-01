@@ -3510,6 +3510,98 @@ void testFm1TpdfDitherSpscRingAndUsbDriftResampler() {
                 varL, corrLR, toneMag);
 }
 
+// 19. Modular MIDI Vactrol LPG, One-Shot Ping Decay, Pitch Snap & CC Overlays
+void testModularMidiLpgAndPitchOverlayDsp() {
+    std::printf("[Test 19] Modular MIDI Vactrol LPG, Ping Decay & CC Overlays...\n");
+    static ruido::DroneEngine engine;
+    engine.init(ruido::kBaseSampleRate);
+    engine.setAnalogCharacterEnabled(false, true);
+
+    std::array<float, ruido::kBlockFrames> bufL{}, bufR{};
+    auto runRms = [&](int blocks) {
+        double sumSq = 0.0;
+        for (int b = 0; b < blocks; ++b) {
+            engine.processBlock(bufL.data(), bufR.data(), ruido::kBlockFrames);
+            for (size_t i = 0u; i < ruido::kBlockFrames; ++i) {
+                EXPECT_TRUE(isFiniteNonSubnormal(bufL[i]) && isFiniteNonSubnormal(bufR[i]),
+                            "Non-finite or denormal sample during MIDI LPG render");
+                sumSq += static_cast<double>(bufL[i]) * static_cast<double>(bufL[i]) +
+                         static_cast<double>(bufR[i]) * static_cast<double>(bufR[i]);
+            }
+        }
+        return std::sqrt(sumSq / static_cast<double>(blocks * ruido::kBlockFrames * 2));
+    };
+
+    // 1. Gated MIDI mode with no strike must output strict silence even when masterRun = true
+    ruido::EngineControlState st = makeRunningDefaultState();
+    st.midi.gatedVoiceMask = 0x0Fu;
+    st.midi.gateHeldMask = 0x00u;
+    engine.controlBus().publish(st);
+    engine.snapParametersToLatest();
+    const double silentRms = runRms(8);
+    EXPECT_TRUE(silentRms < 1.0e-6, "Idle gated MIDI voices should be silent (rms=%.6f)",
+                silentRms);
+
+    // 2. Strike OSC 1 at A4 (440 Hz) in one-shot PING mode with short decay (25 ms) vs long (400
+    // ms)
+    st.midi.pingVoiceMask = 0x0Fu;
+    st.midi.voiceFreqHz[0] = 440.0f;
+    st.midi.voiceVelocity[0] = 1.0f;
+    st.midi.voiceDecaySec[0] = 0.025f;
+    st.midi.voiceStrikeSeq[0] = 1u;
+    engine.controlBus().publish(st);
+    const double shortPeakRms = runRms(6);  // ~8.7 ms attack/peak
+    (void)runRms(80);                       // ~116 ms ring-down
+    const double shortTailRms = runRms(40); // tail at 125..183 ms -> decayed cleanly
+    EXPECT_TRUE(shortPeakRms > 0.04, "PING strike produced too little energy (rms=%.5f)",
+                shortPeakRms);
+    EXPECT_TRUE(shortTailRms < shortPeakRms * 0.05,
+                "Short 25 ms LPG ping did not decay (peak=%.5f, tail=%.5f)", shortPeakRms,
+                shortTailRms);
+
+    st.midi.voiceDecaySec[0] = 0.400f;
+    st.midi.voiceStrikeSeq[0] = 2u;
+    engine.controlBus().publish(st);
+    (void)runRms(6);
+    (void)runRms(80);
+    const double longTailRms = runRms(40);
+    EXPECT_TRUE(longTailRms > shortTailRms * 10.0,
+                "400 ms LPG decay should sustain much longer than 25 ms (short=%.5f, long=%.5f)",
+                shortTailRms, longTailRms);
+
+    // 3. Held gate in 4-CH/POLY mode stays steady while held, then decays cleanly on release
+    st.midi.pingVoiceMask = 0x00u;
+    st.midi.voiceDecaySec[0] = 0.030f;
+    st.midi.gateHeldMask = 0x01u;
+    st.midi.voiceFreqHz[0] = 261.63f; // C4
+    st.midi.voiceVelocity[0] = 0.9f;
+    st.midi.voiceStrikeSeq[0] = 3u;
+    engine.controlBus().publish(st);
+    (void)runRms(20);
+    const double heldRms = runRms(30);
+    EXPECT_TRUE(heldRms > 0.05, "Held MIDI gate should sustain cleanly (rms=%.5f)", heldRms);
+    st.midi.gateHeldMask = 0x00u;
+    engine.controlBus().publish(st);
+    (void)runRms(180);
+    const double releasedRms = runRms(16);
+    EXPECT_TRUE(releasedRms < 1.0e-4, "Released MIDI gate should settle to silence (rms=%.6f)",
+                releasedRms);
+
+    // 4. CC 74 LPF drop darkens high harmonics while CC 70/71 remain finite & stable
+    st.midi.gatedVoiceMask = 0x00u; // Continuous CHORD DRONE overlay
+    st.midi.voiceFreqHz = {130.81f, 196.00f, 261.63f, 392.00f};
+    st.midi.ccLowPassDrop = 0.85f;
+    st.midi.ccFilterScream = 0.40f;
+    st.midi.ccRailCoupling = 0.50f;
+    engine.controlBus().publish(st);
+    const double ccDroneRms = runRms(40);
+    EXPECT_TRUE(ccDroneRms > 0.01 && ccDroneRms < 1.2,
+                "MIDI CHORD DRONE + CC overlays out of bounds (rms=%.5f)", ccDroneRms);
+
+    std::printf("  LPG silent=%.2e, pingPeak=%.4f, shortTail=%.4f, longTail=%.4f, held=%.4f OK\n",
+                silentRms, shortPeakRms, shortTailRms, longTailRms, heldRms);
+}
+
 } // namespace
 
 int main() {
@@ -3533,6 +3625,7 @@ int main() {
     testCircuitLabPatchMatrixHardSyncTurboAndScreamDsp();
     testRhythmLabClockDividersEuclidPumpPluckAndSwingDsp();
     testFm1TpdfDitherSpscRingAndUsbDriftResampler();
+    testModularMidiLpgAndPitchOverlayDsp();
 
     if (gFailures == 0) {
         std::printf("\n[PASS] All Milestone 1 DSP verification gates passed!\n");

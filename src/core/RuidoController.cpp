@@ -23,6 +23,8 @@ void RuidoController::reset() noexcept {
     applyPatchFrame(decodePatchSnapshot(snapshots_.slotBinary(0u)), state_);
     snapshots_.syncHud(hud_);
     midiClock_.reset();
+    midiNotes_.reset();
+    midiNotes_.syncConfig(hud_.config);
     (void)syncClockState();
     keys_.reset();
     env_.reset();
@@ -51,6 +53,7 @@ void RuidoController::reset() noexcept {
 }
 
 void RuidoController::publishState() noexcept {
+    midiNotes_.apply(state_);
     stateDirty_ = true;
     if (controlBus_ != nullptr) {
         controlBus_->publish(state_);
@@ -441,6 +444,7 @@ bool RuidoController::loadSettings(const DeviceSettingsBlob& blob) noexcept {
     midiClock_.setInternalBpm(nextInternalBpm);
     keyboard_.setModel(nextModel);
     keyboard_.syncConfig(hud_.config);
+    midiNotes_.syncConfig(hud_.config);
     snapshots_.selectActiveSlotImmediate(nextSlot, state_);
     snapshots_.syncHud(hud_);
     (void)syncClockState();
@@ -486,6 +490,12 @@ void RuidoController::onMidiRealtime(uint8_t statusByte, float msgTimestampSec) 
         }
     }
     if (dirty) {
+        publishState();
+    }
+}
+
+void RuidoController::onMidiMessage(uint8_t statusByte, uint8_t data1, uint8_t data2) noexcept {
+    if (midiNotes_.onMidiMessage(statusByte, data1, data2)) {
         publishState();
     }
 }

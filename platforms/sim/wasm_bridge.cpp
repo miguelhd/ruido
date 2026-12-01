@@ -54,6 +54,7 @@ size_t strlen(const char* s) {
 #include "core/KeyboardLiveMixer.cpp"
 #include "core/KeyboardRhythmLab.cpp"
 #include "core/LedEngine.cpp"
+#include "core/MidiNoteEngine.cpp"
 #include "core/RuidoController.cpp"
 #include "core/SnapshotBank.cpp"
 #include "core/SnapshotCodec.cpp"
@@ -172,6 +173,8 @@ void refreshSummary() noexcept {
     gSummaryOut[WasmSummaryIdx::kMidiClockSynced] = gCtrl->hud().midiClockSynced ? 1.0f : 0.0f;
     gSummaryOut[WasmSummaryIdx::kMidiChannelIn] =
         static_cast<float>(gCtrl->hud().config.midiChannel);
+    gSummaryOut[WasmSummaryIdx::kMidiNoteMode] =
+        static_cast<float>(static_cast<uint8_t>(gCtrl->hud().config.midiNoteMode));
 }
 
 } // namespace
@@ -428,6 +431,19 @@ void wasm_ui_midi_realtime(uint32_t statusByte, float timestampSec) {
         return;
     }
     gCtrl->onMidiRealtime(static_cast<uint8_t>(statusByte & 0xFFu), timestampSec);
+    if (gCtrl->consumeStateDirty()) {
+        gControlDirty = true;
+    }
+    refreshSummary();
+}
+
+RUIDO_EXPORT("wasm_ui_midi_message")
+void wasm_ui_midi_message(uint32_t statusByte, uint32_t data1, uint32_t data2) {
+    if (gCtrl == nullptr) {
+        return;
+    }
+    gCtrl->onMidiMessage(static_cast<uint8_t>(statusByte & 0xFFu),
+                         static_cast<uint8_t>(data1 & 0x7Fu), static_cast<uint8_t>(data2 & 0x7Fu));
     if (gCtrl->consumeStateDirty()) {
         gControlDirty = true;
     }

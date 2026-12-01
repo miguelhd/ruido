@@ -609,6 +609,9 @@ void KeyboardEngine::stepAndComputeKeyLeds(float dtSec, float animPhase,
     if (!hud.shiftHeld && model_ == KeyboardModel::RhythmLab) {
         outLeds.blackKeyLeds[kTapBlackKeyIdx] = computeTapTempoBeatGlow(state, rhythmPhase);
     }
+    if (!hud.shiftHeld) {
+        applyMidiGatedVoiceLeds(state, telemetry, outLeds.whiteKeyLeds);
+    }
 
     if (!hud.shiftHeld) {
         std::array<bool, kNumBlackKeys> effBlackHeld{};

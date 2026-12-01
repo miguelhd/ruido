@@ -32,7 +32,7 @@ void testMemoryFootprint() {
     std::printf("[Test 1] Static RAM Footprint & Zero-Framebuffer Guarantee...\n");
     std::printf("  sizeof(RuidoController)  = %zu bytes\n", sizeof(ruido::RuidoController));
     std::printf("  sizeof(ScopeHudRenderer) = %zu bytes\n", sizeof(ruido::ScopeHudRenderer));
-    CHECK(sizeof(ruido::RuidoController) < 2048u);
+    CHECK(sizeof(ruido::RuidoController) < 2304u);
     // Full 240x240 RGB565 framebuffer would be 115,200 B on top of history/persistence state;
     // 4096-sample super-period history + continuous phosphor persistence + 60x60 bloom + 20.2 KB
     // per-column segment cache + arena trace/strip scratch stays < 124 KB without allocating a

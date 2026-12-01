@@ -54,7 +54,8 @@ export const WASM_SUMMARY = Object.freeze({
   EFFECTIVE_CLOCK_BPM: 54,
   MIDI_CLOCK_SYNCED: 55,
   MIDI_CHANNEL_IN: 56,
-  COUNT: 57,
+  MIDI_NOTE_MODE: 57,
+  COUNT: 58,
 });
 
 // 1:1 with `ruido::LfoTarget` (0..9) in `src/core/Parameters.h`

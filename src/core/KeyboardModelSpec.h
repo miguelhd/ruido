@@ -239,4 +239,23 @@ inline float computeTapTempoBeatGlow(const EngineControlState& state, float rhyt
     return kLedAssignedRest + (1.0f - kLedAssignedRest) * pulse;
 }
 
+inline void applyMidiGatedVoiceLeds(const EngineControlState& state,
+                                    const EngineTelemetry& telemetry,
+                                    std::array<float, kNumWhiteKeys>& outWhite) noexcept {
+    if (!state.global.masterRun || state.midi.gatedVoiceMask == 0u) {
+        return;
+    }
+    for (size_t v = 0u; v < kNumOscillators; ++v) {
+        const uint8_t vBit = static_cast<uint8_t>(1u << v);
+        const size_t wIdx = kMuteWhiteKeyBase + v;
+        if ((state.midi.gatedVoiceMask & vBit) != 0u && outWhite[wIdx] > 0.0f) {
+            const float peak01 =
+                clampf(telemetry.voicePeak[v].load(std::memory_order_relaxed) * 1.4f, 0.0f, 1.0f);
+            const float held01 = ((state.midi.gateHeldMask & vBit) != 0u) ? 0.85f : 0.0f;
+            const float act = (peak01 > held01) ? peak01 : held01;
+            outWhite[wIdx] = kLedAssignedRest + (0.80f - kLedAssignedRest) * act;
+        }
+    }
+}
+
 } // namespace ruido
