@@ -171,7 +171,7 @@ class Fm1UsbDriftResampler {
 
     constexpr Fm1UsbDriftResampler() noexcept = default;
 
-    void reset(bool rate48k = false, int32_t targetFill = 104) noexcept {
+    void reset(bool rate48k = false, int32_t targetFill = 256) noexcept {
         histL_ = {0.0f, 0.0f, 0.0f, 0.0f};
         histR_ = {0.0f, 0.0f, 0.0f, 0.0f};
         phase_ = 0.0f;
@@ -282,8 +282,8 @@ class Fm1UsbDriftResampler {
     std::array<float, 4> histL_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, 4> histR_{0.0f, 0.0f, 0.0f, 0.0f};
     float phase_ = 0.0f;
-    float fillLp1_ = 104.0f;
-    float avgFill_ = 104.0f;
+    float fillLp1_ = 256.0f;
+    float avgFill_ = 256.0f;
     float integralTrim_ = 0.0f;
     float currentStep_ = 1.0f;
     uint32_t lastStreamSeq_ = 0u;

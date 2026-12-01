@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.8.1 (`FM-1_312`) — 2026-12-01
+
+Hardware reliability, display calibration, and USB audio/MIDI improvements for the M-VAVE FM-1.
+
+- **Display calibration & rendering reliability:** Switched to M-VAVE's full factory `ST7789V` panel setup for consistent contrast across FM-1 display batches and tightened display DMA cache coherency.
+- **Hotter analog output (+6 dB):** Uses the full 24-bit DAC range on the 3.5 mm TRS output for stronger level into pedals, mixers, and modular rigs (USB-C digital audio level unchanged).
+- **More resilient USB-C audio & DAW routing:** Doubled the USB audio buffer with a single drift-control loop, placed Audio ahead of MIDI in USB descriptors, improved control-endpoint stall handling, and added a unique per-unit USB serial number so macOS/Windows/DAWs keep consistent routing across ports and hubs.
+- **Safer firmware updates & recovery:** Fixed power-on `Hold OCT-` USB Rescue detection across all FM-1 units, made OTA updates erase and verify the boot sector last for power-loss safety, lowered the updater screen SPI clock to 12 MHz, and added SPI flash timeout reset recovery.
+
+User Guide: https://noisexrecords.com/ruido
+
+Questions, ideas, or feedback? Feel free to reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
+
 ## v0.8.0 (`FM-1_312`) — 2026-11-25
 
 Major sound engine upgrade with warmer analog synthesis and smoother performance across the instrument.

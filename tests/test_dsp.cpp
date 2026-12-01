@@ -3240,12 +3240,12 @@ void testFm1TpdfDitherSpscRingAndUsbDriftResampler() {
 
     // 3. Fm1UsbDriftResampler under +-50 ppm crystal-vs-USB-SOF drift at 44.1 kHz & 48 kHz
     auto runDriftScenario = [&](bool rate48k, double ppmDrift) {
-        constexpr uint32_t kRingSize = 512u;
+        constexpr uint32_t kRingSize = 1024u;
         constexpr uint32_t kRingMask = kRingSize - 1u;
         constexpr uint32_t kHalfFrames = 256u;
-        const int32_t targetFill = rate48k ? 113 : 104;
-        const int32_t bandLo = rate48k ? 87 : 80;
-        const int32_t bandHi = rate48k ? 139 : 128;
+        const int32_t targetFill = rate48k ? 280 : 256;
+        const int32_t bandLo = rate48k ? 176 : 160;
+        const int32_t bandHi = rate48k ? 384 : 352;
 
         std::array<uint32_t, kRingSize> usbRing{};
         std::array<int32_t, 2u * kHalfFrames> inBuf{};

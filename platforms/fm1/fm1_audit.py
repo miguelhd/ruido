@@ -76,6 +76,13 @@ def audit_firmware_image(
     if usb_product_desc not in img:
         errors.append("ruido.bin missing 'Ruido FM-1' UTF-16LE USB iProduct string descriptor")
 
+    st7789_gamma = bytes([0xD0, 0x0D, 0x14, 0x0B, 0x0B, 0x07, 0x3A, 0x44, 0x50, 0x08, 0x13, 0x13, 0x2D, 0x32])
+    if st7789_gamma not in img:
+        errors.append("ruido.bin missing full ST7789V positive gamma LUT")
+    ldr_bin_path = fwsc_path.parent / "loader" / "loader.bin"
+    if ldr_bin_path.is_file() and st7789_gamma not in ldr_bin_path.read_bytes():
+        errors.append("loader.bin missing full ST7789V positive gamma LUT")
+
     rt_dis = extract_dis_section(dis, ".ram_text")
     c1_dis = extract_dis_section(dis, ".c1_text")
 
@@ -149,11 +156,23 @@ def audit_firmware_image(
         errors.append(f"pre-boot global constructor sections found: {bad_sections}")
 
     fpu_add = fpu_sub = fpu_mul = fpu_div = fpu_cmp = fpu_conv = 0
+    mul64_h_erratum: list[str] = []
+    mul64_window = 0
+    prev_h_window = 0
+    mul64_re = re.compile(r"\br\d+_r\d+\s*[+-]?=.*\*")
     for ln in dis.splitlines():
         mm = DIS_LINE_RE.match(ln)
         if not mm:
+            mul64_window = 0
+            prev_h_window = 0
             continue
         asm = mm.group(3)
+        is_mul64 = bool(mul64_re.search(asm))
+        has_h_load = "h[" in asm
+        if (mul64_window > 0 and has_h_load) or (prev_h_window > 0 and is_mul64):
+            mul64_h_erratum.append(f"{mm.group(1)}: {asm.strip()}")
+        mul64_window = 2 if is_mul64 else max(0, mul64_window - 1)
+        prev_h_window = 2 if has_h_load else max(0, prev_h_window - 1)
         for v in re.findall(r"= (-?\d+) <|call -?\d+ <[^:>]*: ([0-9a-f]+) >", asm):
             val = (int(v[0]) & 0xFFFFFFFF) if v[0] else (int(v[1], 16) & 0xFFFFFFFF)
             if 0xFFC00000 <= val < 0xFFD00000:
@@ -187,12 +206,18 @@ def audit_firmware_image(
             if sym.startswith("__sync_"):
                 bad_sync_syms.append(sym)
 
+    for req_usb_sym in ("sie_wr", "sie_rd"):
+        if req_usb_sym not in defined_syms:
+            errors.append(f"USB SIE helper {req_usb_sym} was inlined (must be __attribute__((noinline)))")
+
     bad_double = sorted(defined_syms & FORBIDDEN_SOFT_DOUBLE)
     bad_i64div = sorted(defined_syms & FORBIDDEN_INT64_DIV)
     if bad_double:
         errors.append(f"forbidden soft-double symbols linked: {bad_double}")
     if bad_i64div:
         errors.append(f"forbidden 64-bit integer division symbols linked: {bad_i64div}")
+    if mul64_h_erratum:
+        errors.append(f"pi32v2 mul64+h[] silicon erratum hazard detected: {mul64_h_erratum[:3]}")
     if bad_sync_syms:
         errors.append(f"forbidden libcompiler_rt __sync_* atomic helpers linked: {bad_sync_syms}")
     if (fpu_add + fpu_sub + fpu_mul) == 0:
