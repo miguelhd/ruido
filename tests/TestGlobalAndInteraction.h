@@ -904,7 +904,7 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
     RTEST_CHECK(ctrl.hud().configCursor == 8u);
     RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::Credits), "About") ==
                 0);
-    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.8.1") == 0);
+    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.8.2") == 0);
     RTEST_CHECK(ruido::measureSansText(ruido::kFontSansMedium, "Hern\xC3\xA1ndez", 0) ==
                 ruido::measureSansText(ruido::kFontSansMedium, "Hernandez", 0));
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
@@ -1434,18 +1434,26 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
     RTEST_CHECK(ctrl.hud().focusedKnob == ruido::kNoFocusedKnob);
     RTEST_CHECK(nearF(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Edit)], 1.0f));
 
-    // SELECT switches STEREO (0) <-> MONO (1) right on SEL while keeping HudMode::Panning ("PAN"
-    // title stays steady, never flashing "OUTPUT ROUTING") and preserving stored voice pan values!
+    // SELECT steps consistently between EDIT sub-pages (`LEVEL` <-> `PAN`) without mutating
+    // `Output Routing` (`STEREO` / `MONO` lives strictly in GLOBAL CONFIG Row 0)!
     const float preSelectPan0 = ctrl.state().voices[0].pan;
     RTEST_CHECK(!ctrl.state().global.monoCollapse);
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // +1 detent -> MONO
-    RTEST_CHECK(ctrl.state().global.monoCollapse);
-    RTEST_CHECK(ctrl.hud().mode == ruido::HudMode::Panning &&
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Clamped on PAN, never switches to MONO
+    RTEST_CHECK(!ctrl.state().global.monoCollapse);
+    RTEST_CHECK(ctrl.hud().panPageOpen && !ctrl.hud().editPageOpen &&
+                ctrl.hud().mode == ruido::HudMode::Panning &&
                 ctrl.hud().knobBank == ruido::KnobBankMode::Panning &&
                 ctrl.hud().focusedKnob == ruido::kNoFocusedKnob);
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, -4); // -1 detent -> STEREO
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, -4); // -1 detent -> LEVEL
     RTEST_CHECK(!ctrl.state().global.monoCollapse);
-    RTEST_CHECK(ctrl.hud().mode == ruido::HudMode::Panning &&
+    RTEST_CHECK(ctrl.hud().editPageOpen && !ctrl.hud().panPageOpen &&
+                ctrl.hud().mode == ruido::HudMode::Amplitude &&
+                ctrl.hud().knobBank == ruido::KnobBankMode::Amplitude &&
+                ctrl.hud().focusedKnob == ruido::kNoFocusedKnob);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // +1 detent -> back to PAN
+    RTEST_CHECK(ctrl.hud().panPageOpen && !ctrl.hud().editPageOpen &&
+                ctrl.hud().mode == ruido::HudMode::Panning &&
+                ctrl.hud().knobBank == ruido::KnobBankMode::Panning &&
                 ctrl.hud().focusedKnob == ruido::kNoFocusedKnob);
     RTEST_CHECK(nearF(ctrl.state().voices[0].pan, preSelectPan0));
 
@@ -1537,17 +1545,25 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
     }
     RTEST_CHECK(panPanoramaStripsEq);
 
-    // Turning SELECT CW on SEL switches STEREO -> MONO while keeping the top-left title steady as
-    // "PAN" ("PAN · MONO", x = 48..126 empty immediately!), replaces OSC 1-4 bottom columns with
-    // centered "OUTPUT ROUTING SET TO MONO", strictly locks KNOB 1-4 (zero state or pixel change),
-    // and preserves stereo pan positions intact when SELECT switches back to STEREO!
+    // Switching Output Routing -> MONO in GLOBAL CONFIG and returning to EDIT (PAN) keeps the
+    // top-left title steady as "PAN" ("PAN · MONO", x = 48..126 empty immediately!), replaces
+    // OSC 1-4 bottom columns with centered "OUTPUT ROUTING SET TO MONO", strictly locks KNOB 1-4
+    // (zero state or pixel change), and preserves stereo pan positions intact when restored!
     const std::array<float, 4> savedStereoPan = {
         ctrl.state().voices[0].pan,
         ctrl.state().voices[1].pan,
         ctrl.state().voices[2].pan,
         ctrl.state().voices[3].pan,
     };
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Turn SELECT CW -> MONO!
+    auto setOutputRoutingMono = [&](bool mono) {
+        ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
+        ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
+        ctrl.onEncoderDelta(ruido::EncoderId::Select, -40); // Row 0: Output Routing
+        ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, mono ? 4 : -4);
+        ctrl.onButtonEvent(ruido::ButtonId::Edit, true); // Re-open remembered EDIT (PAN)
+        ctrl.onButtonEvent(ruido::ButtonId::Edit, false);
+    };
+    setOutputRoutingMono(true);
     RTEST_CHECK(ctrl.state().global.monoCollapse);
     RTEST_CHECK(ctrl.hud().mode == ruido::HudMode::Panning &&
                 ctrl.hud().knobBank == ruido::KnobBankMode::Panning &&
@@ -1638,9 +1654,9 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
                     std::strcmp(valBuf, "LOCKED") == 0);
     }
 
-    // Turning SELECT CCW on EDIT Page 2 (PAN) switches MONO -> STEREO ("PAN · STEREO") with
-    // original stereo pan positions intact, and 3rd EDIT tap dissolves in 150 ms!
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, -4);
+    // Restoring Output Routing -> STEREO via GLOBAL CONFIG keeps original stereo pan positions
+    // intact, and HOME dissolves cleanly in 150 ms!
+    setOutputRoutingMono(false);
     RTEST_CHECK(!ctrl.state().global.monoCollapse && ctrl.hud().mode == ruido::HudMode::Panning);
     for (size_t v = 0u; v < 4u; ++v) {
         RTEST_CHECK(nearF(ctrl.state().voices[v].pan, savedStereoPan[v]));

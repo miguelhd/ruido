@@ -70,7 +70,7 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   - **`HOME` (latched):** Steps across `FREQUENCY`, `DUTY`, and `DRIFT`.
   - **`FX`:** Selects `OSC 1-4`.
   - **`LFO`:** Selects `LFO A1-B4` (`8` slots).
-  - **`EDIT (PAN)`:** Toggles `STEREO` and `MONO` output routing.
+  - **`EDIT`:** Steps between `LEVEL` and `PAN`.
   - **`SEL`:** Steps across `1/3 LIVE MIXER`, `2/3 CIRCUIT LAB`, and `3/3 RHYTHM LAB`.
   - **`SAVE`:** Steps across `STORE SCENE`, `DELETE SCENE`, and `INIT SCENE`.
   - **`GLOBAL CONFIG`:** Moves the row highlight up and down.
