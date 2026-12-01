@@ -1,5 +1,5 @@
 {
-  "what": "Significant upgrade to the audio engine on v0.8. Ruido is a 4-oscillator drone and noise synth for the M-VAVE FM-1 with coupled voices, dual resonant filters, scene morphing, and pressure-sensitive performance effects. Designed as a dry stereo source for FX pedals and modular rigs.",
+  "what": "v0.8 is a major upgrade with a warmer sound engine and smoother performance across the board. Ruido is a 4 oscillator drone and noise synth with coupled voices, dual resonant filters, scene morphing, and pressure sensitive effects. Designed as a dry stereo source for FX pedals and modular rigs.",
   "author": "Miguel Hernández Domenech",
   "kinds": ["synth", "drone", "other"],
   "cheat": "https://noisexrecords.com/ruido",
