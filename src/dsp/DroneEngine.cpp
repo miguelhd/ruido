@@ -187,8 +187,10 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
             sm.potSmoothers.setTarget(1u, dr);
             sm.potSmoothers.setTarget(2u, hpRes);
             sm.potSmoothers.setTarget(3u, lpRes);
-            if (sm.vactrolMods.current(0u) <= 1.0e-4f && sm.pressure.current() <= 1.0e-4f &&
-                gateTarget > 0.5f) {
+            const bool wakingFromPatchMute = sm.vactrolMods.current(0u) <= 1.0e-4f &&
+                                             sm.pressure.current() <= 1.0e-4f && gateTarget > 0.5f;
+            const bool wakingFromKeyMute = sm.vactrolMods.current(1u) <= 1.0e-4f && kGain > 0.5f;
+            if (wakingFromPatchMute || wakingFromKeyMute) {
                 // Voice is currently completely silent: snap remembered amplitude to new target
                 // before opening vactrol gate so fading in from 0% never blips upward.
                 sm.potSmoothers.snapChannel(4u, amp);

@@ -94,7 +94,7 @@ inline constexpr std::array<const char*, 17> kMidiChannelLabels = {
 };
 
 struct GlobalConfigState {
-    KeySwitchMode muteMode = KeySwitchMode::Momentary;
+    KeySwitchMode muteMode = KeySwitchMode::Latching;
     KeySwitchMode snapMode = KeySwitchMode::Latching;
     ClockSyncMode clockSync = ClockSyncMode::Auto;
     MidiTransportMode midiTransport = MidiTransportMode::Off;

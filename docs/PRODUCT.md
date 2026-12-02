@@ -87,7 +87,7 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   - `4th tap` or `HOME`: Exits without changes.
 - **`FX`:** Opens the **Dual Filter** page; repeated taps cycle `OSC 1 -> 2 -> 3 -> 4`.
 - **`SEL`:** Opens the **Keyboard Explorer**; repeated taps cycle `1/3 LIVE MIXER -> 2/3 CIRCUIT LAB -> 3/3 RHYTHM LAB`. Holding an active key while `SEL` is open shows its parameter name, live pressure bar, and a 1-line description.
-- **`EDIT`:** Opens the **Mixer** page; repeated taps toggle `LEVEL <-> PAN`.
+- **`EDIT`:** Opens the **Mixer** page; repeated taps toggle `LEVEL <-> PAN`. On `LEVEL`, turning a muted oscillator's knob clockwise unmutes it and fades it in smoothly from `0%`.
 - **`LFO`:** Opens the **LFO** page (`KNOB 1 = TARGET`, `KNOB 2 = SHAPE`, `KNOB 3 = RATE`, `KNOB 4 = DEPTH`); repeated taps cycle `LFO A1 -> B1 -> A2 -> B2 -> A3 -> B3 -> A4 -> B4`:
   - **Shared Destinations (`A` & `B`):** `FREQ`, `DUTY`, `LPF`, `LP RES`, `HPF`, `HP RES`, `LEVEL`, `PAN` (summed when `A` and `B` share a target).
   - **Cross-Modulation (`B` only):** `A1-A4 RATE` (`±6 oct`) and `A1-A4 DEPTH`.
@@ -96,7 +96,7 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
 - **`GLO`:** Opens and closes **`GLOBAL CONFIG`**:
   1. **`Output Routing`:** `STEREO` / `MONO`.
   2. **`Key Sensitivity`:** `VERY HIGH` / `HIGH` / `MEDIUM` *(default)* / `LOW` / `VERY LOW`. Pressing any of the 20 pressure keys while this row is selected shows a live pressure meter on the row.
-  3. **`Mute Mode`:** `MOMENTARY` *(default)* / `LATCHING` (applies to `MUTE 1-4` and `SOLO 1-4`).
+  3. **`Mute Mode`:** `LATCHING` *(default)* / `MOMENTARY` (applies to `MUTE 1-4` and `SOLO 1-4`).
   4. **`Scene Mode`:** `LATCHING` *(default)* / `MOMENTARY` (`LATCHING` stays on the recalled scene; `MOMENTARY` morphs back on key release).
   5. **`MIDI Clock In`:** `AUTO` *(default, syncs `30-300 BPM` `24 PPQN` clock over 3.5 mm TRS and USB-C MIDI)* / `OFF`.
   6. **`MIDI Transport In`:** `OFF` *(default)* / `BAR RESET` *(realigns Beat 1 on MIDI Start without stopping audio)* / `RUN/STOP` *(starts and mutes audio with MIDI Start/Continue/Stop)*.
