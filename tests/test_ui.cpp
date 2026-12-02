@@ -480,10 +480,13 @@ void testButtonsOctavesKeybedAndPressure() {
     ctrl.onButtonEvent(ruido::ButtonId::PlayStop, false);
     CHECK(!ctrl.state().global.masterRun);
 
-    // White Keys 12..15 momentary Mute & White Keys 0..3 continuous Formant (0 pitch mod)
+    // White Keys 12..15 latched Mute (default) & White Keys 0..3 continuous Formant (0 pitch mod)
     CHECK(!ctrl.state().voices[0].muted);
     ctrl.onWhiteKeyPressure(12u, 0.90f);
     CHECK(ctrl.state().keyMod.voiceGainMul[0] < 0.02f);
+    ctrl.onWhiteKeyGate(12u, false);
+    CHECK(ctrl.state().keyMod.voiceGainMul[0] < 0.02f);
+    ctrl.onWhiteKeyGate(12u, true);
     ctrl.onWhiteKeyGate(12u, false);
     CHECK(near(ctrl.state().keyMod.voiceGainMul[0], 1.0f));
 

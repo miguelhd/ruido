@@ -362,6 +362,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         }
     }
 
+    bool reevalKeyboard = false;
     if (hud_.fxPageOpen) {
         const size_t vIdx = static_cast<size_t>(hud_.fxVoiceFocus & 3u);
         applyVoiceFilterKnobDelta(state_.voices[vIdx], kIdx, ticks, rate);
@@ -380,7 +381,16 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         state_.voices[kIdx].pan = adjustLinear01(state_.voices[kIdx].pan, ticks, rate, -1.0f, 1.0f);
         latchKnobEdit(KnobBankMode::Panning, HudMode::Panning, kIdx, kIdx);
     } else if (hud_.editPageOpen) {
-        applyVoiceLevelKnobDelta(state_.voices[kIdx], ticks, rate);
+        if (keyboard_.isLatchMuted(kIdx)) {
+            if (ticks > 0) {
+                keyboard_.unmuteLatchedVoice(kIdx);
+                state_.voices[kIdx].muted = false;
+                state_.voices[kIdx].amplitude = adjustLinear01(0.0f, ticks, rate, 0.0f, 1.0f);
+                reevalKeyboard = true;
+            }
+        } else {
+            applyVoiceLevelKnobDelta(state_.voices[kIdx], ticks, rate);
+        }
         latchKnobEdit(KnobBankMode::Amplitude, HudMode::Amplitude, kIdx, kIdx);
     } else if (hud_.freqPageOpen) {
         applyHomeKnobDelta(hud_.homeTarget, state_.voices[kIdx], ticks, rate);
@@ -402,7 +412,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
     snapshots_.notifyManualEdit(state_);
     livePatchDirty_ = true;
     snapshots_.syncHud(hud_);
-    if (keyboard_.anyKeyHeld()) {
+    if (reevalKeyboard || keyboard_.anyKeyHeld()) {
         keyboard_.evaluate(state_, hud_);
     }
     publishState();

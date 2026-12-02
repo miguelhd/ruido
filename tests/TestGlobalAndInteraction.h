@@ -668,22 +668,23 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
         RTEST_CHECK(valueAreaLit() + 4u >= normalValuePx); // "MEDIUM" value restored
     }
 
-    // Row 2 (Mute Mode): MOMENTARY (default) <-> LATCHING via SELECT/ALGORITHM (single-state MUTE +
+    // Row 2 (Mute Mode): LATCHING (default) <-> MOMENTARY via SELECT/ALGORITHM (single-state MUTE +
     // SHIFT + SOLO; separate SoloMode removed -> 9 rows total: 0..8)
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
     RTEST_CHECK(ctrl.hud().configCursor == 2u);
     RTEST_CHECK(
         std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::MuteMode), "Mute Mode") == 0);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MuteMode,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "MOMENTARY") == 0);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
     RTEST_CHECK(ctrl.hud().config.muteMode == ruido::KeySwitchMode::Latching);
     RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MuteMode,
                                                           ctrl.hud().config, ctrl.state().global),
                             "LATCHING") == 0);
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -4);
     RTEST_CHECK(ctrl.hud().config.muteMode == ruido::KeySwitchMode::Momentary);
+    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MuteMode,
+                                                          ctrl.hud().config, ctrl.state().global),
+                            "MOMENTARY") == 0);
+    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
+    RTEST_CHECK(ctrl.hud().config.muteMode == ruido::KeySwitchMode::Latching);
 
     // Row 3 (Scene Mode): LATCHING (default) <-> MOMENTARY via SELECT/ALGORITHM
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
@@ -927,6 +928,7 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
     RTEST_CHECK(ctrl.hud().configSubView == ruido::ConfigSubView::FactoryResetDone);
     RTEST_CHECK(ctrl.snapshots().occupiedMask() == 0x0Fu);
     RTEST_CHECK(!ctrl.state().global.monoCollapse);
+    RTEST_CHECK(ctrl.hud().config.muteMode == ruido::KeySwitchMode::Latching);
     RTEST_CHECK(ctrl.hud().config.midiChannel == 0u);
     RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::Off);
     ctrl.onEncoderDelta(ruido::EncoderId::Select, -4);
@@ -938,7 +940,7 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
     RTEST_CHECK(ctrl.hud().configCursor == 9u);
     RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::Credits), "About") ==
                 0);
-    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.8.1") == 0);
+    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.8.2") == 0);
     RTEST_CHECK(ruido::measureSansText(ruido::kFontSansMedium, "Hern\xC3\xA1ndez", 0) ==
                 ruido::measureSansText(ruido::kFontSansMedium, "Hernandez", 0));
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
@@ -2094,21 +2096,25 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
 
         // Pressing MUTE 1 (white 12) or SOLO 1 — even while HOME is latched open — hides the
         // modulator dots on the MUTE/SOLO screen and restores them upon key release:
-        ctrl.onWhiteKeyPressure(12u, 0.80f); // MUTE 1
+        ctrl.onWhiteKeyPressure(12u, 0.80f); // MUTE 1 (latches muted)
         ctrl.tick(0.02f, modTel);
         renderer.prepareFrame(0.02f, ctrl.state(), ctrl.hud(), modTel);
         renderer.renderFullScreenStrips(clean16.data());
         RTEST_CHECK(g6At(clean16, 22, kModY) == 0u && g6At(clean16, 32, kModY) == 0u &&
                     g6At(clean16, 38, kModY) == 0u);
         ctrl.onWhiteKeyGate(12u, false);
+        ctrl.onWhiteKeyGate(12u, true); // Second tap un-latches MUTE 1
+        ctrl.onWhiteKeyGate(12u, false);
 
         ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
-        ctrl.onWhiteKeyGate(12u, true); // SHIFT + Key 13 = SOLO 1
+        ctrl.onWhiteKeyGate(12u, true); // SHIFT + Key 13 = SOLO 1 (latches solo)
         ctrl.tick(0.02f, modTel);
         renderer.prepareFrame(0.02f, ctrl.state(), ctrl.hud(), modTel);
         renderer.renderFullScreenStrips(clean16.data());
         RTEST_CHECK(g6At(clean16, 22, kModY) == 0u && g6At(clean16, 32, kModY) == 0u &&
                     g6At(clean16, 38, kModY) == 0u);
+        ctrl.onWhiteKeyGate(12u, false);
+        ctrl.onWhiteKeyGate(12u, true); // Second tap un-latches SOLO 1
         ctrl.onWhiteKeyGate(12u, false);
         ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
         ctrl.tick(0.02f, modTel);
@@ -2449,8 +2455,9 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         }
     };
 
-    // Universal SHIFT + Keys 13..16 (`White 12..15`) Immediate Console Solo -> SOLO_v = 80% max
-    // (keeping SHIFT at 100% brightest), silenced peers = 0%, and SHIFT + OP1..OP3 / SELECT!
+    // Universal SHIFT + Keys 13..16 (`White 12..15`) Latched Console Solo -> SOLO_v = 80% max
+    // (keeping SHIFT at 100% brightest), silenced peers = 0%, second tap restores all 4, and
+    // SHIFT + OP1..OP3 / SELECT!
     ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
     for (uint8_t v = 0u; v < 4u; ++v) {
         const auto wKey = static_cast<uint8_t>(ruido::kMuteWhiteKeyBase + v);
@@ -2466,6 +2473,11 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         RTEST_CHECK(nearF(ctrl.leds().blackKeyLeds[ruido::kShiftBlackKeyIdx], 1.0f));
         ctrl.onWhiteKeyGate(wKey, false);
         ctrl.tick(0.016f, tel);
+        // Second tap un-solos voice v and restores all 4 voices
+        ctrl.onWhiteKeyGate(wKey, true);
+        ctrl.onWhiteKeyGate(wKey, false);
+        ctrl.tick(0.016f, tel);
+        RTEST_CHECK(nearF(ctrl.state().keyMod.voiceGainMul[peer], 1.0f));
     }
     // Direct Keyboard Select while holding SHIFT (`SHIFT + OP2` -> CIRCUIT LAB, `OP3` -> RHYTHM
     // LAB, `OP1` -> LIVE MIXER) + `SHIFT + SELECT` stays on `ShiftMap` & fires the 220 ms LED wave!
@@ -2735,7 +2747,7 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
     RTEST_CHECK(!ctrl.hud().keyHoldLatched);
     verifyRestored();
 
-    // Bottom Keys on LIVE MIXER: Filter (0..3), Octave (4..7), Duty (8..11), Mute (12..15)
+    // Bottom Keys on LIVE MIXER: Filter (0..3), Octave (4..7), Duty (8..11), Latched Mute (12..15)
     for (uint8_t v = 0u; v < 4u; ++v) {
         ctrl.onWhiteKeyPressure(static_cast<uint8_t>(ruido::kMuteWhiteKeyBase + v), 0.20f);
         ctrl.tick(0.016f, tel);
@@ -2746,6 +2758,13 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         RTEST_CHECK(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Fx)] <= 0.375f);
         ctrl.onWhiteKeyGate(static_cast<uint8_t>(ruido::kMuteWhiteKeyBase + v), false);
         ctrl.tick(0.016f, tel);
+        // Default Mute Mode is LATCHING: release keeps oscillator muted until second tap
+        RTEST_CHECK(nearF(ctrl.state().keyMod.voiceGainMul[v], 0.0f));
+        RTEST_CHECK(nearF(ctrl.leds().whiteKeyLeds[ruido::kMuteWhiteKeyBase + v], 0.0f));
+        ctrl.onWhiteKeyGate(static_cast<uint8_t>(ruido::kMuteWhiteKeyBase + v), true);
+        ctrl.onWhiteKeyGate(static_cast<uint8_t>(ruido::kMuteWhiteKeyBase + v), false);
+        ctrl.tick(0.016f, tel);
+        RTEST_CHECK(nearF(ctrl.state().keyMod.voiceGainMul[v], 1.0f));
         RTEST_CHECK(nearF(ctrl.leds().whiteKeyLeds[ruido::kMuteWhiteKeyBase + v], 0.80f));
 
         ctrl.onWhiteKeyPressure(v, 0.80f);
@@ -4967,7 +4986,7 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);     // Row 1: Key Sensitivity
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -4); // MEDIUM -> LIGHT
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);     // Row 2: MuteMode
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
+    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -4); // LATCHING -> MOMENTARY
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 12);    // Row 5: MidiTransport
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 8);  // OFF -> RunStop (+2 detents)
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);     // Row 6: MidiChannel
@@ -4988,7 +5007,7 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
     RTEST_CHECK(bootCtrl.loadSnapshotSlot(2u, savedSlot2));
     RTEST_CHECK(bootCtrl.loadSettings(savedSettings));
     RTEST_CHECK(bootCtrl.hud().keyboardModel == ruido::KeyboardModel::CircuitLab);
-    RTEST_CHECK(bootCtrl.hud().config.muteMode == ruido::KeySwitchMode::Latching);
+    RTEST_CHECK(bootCtrl.hud().config.muteMode == ruido::KeySwitchMode::Momentary);
     RTEST_CHECK(bootCtrl.hud().config.midiTransport == ruido::MidiTransportMode::RunStop);
     RTEST_CHECK(bootCtrl.hud().config.midiChannel == 7u);
     RTEST_CHECK(bootCtrl.hud().config.pressureTouch == ruido::PressureTouch::Light);
@@ -5251,15 +5270,9 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
         RTEST_CHECK(op1CrestLum > op1TroughLum * 2u);
         hwCtrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
 
-        // (f) Latched MUTE (Keys 13-16) and SOLO (SHIFT + Keys 13-16, including pre-Solo mix
-        // memory) persist across keyboard switches (SEL, SHIFT + OP1..OP3, SHIFT + SELECT):
+        // (f) Latched MUTE (Keys 13-16, default) and SOLO (SHIFT + Keys 13-16, including pre-Solo
+        // mix memory) persist across keyboard switches (SEL, SHIFT + OP1..OP3, SHIFT + SELECT):
         hwCtrl.reset();
-        hwCtrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-        hwCtrl.onButtonEvent(ruido::ButtonId::GloRight, false);
-        hwCtrl.onEncoderDelta(ruido::EncoderId::Select, 8);    // Row 2: Mute Mode
-        hwCtrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4); // MOMENTARY -> LATCHING
-        hwCtrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-        hwCtrl.onButtonEvent(ruido::ButtonId::GloRight, false);
         RTEST_CHECK(hwCtrl.hud().config.muteMode == ruido::KeySwitchMode::Latching);
 
         // 1. Latch MUTE on Osc 1 (White Key 12), then switch LIVE MIXER -> CIRCUIT LAB via SEL:
@@ -5294,6 +5307,43 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
         hwCtrl.onWhiteKeyGate(ruido::kMuteWhiteKeyBase + 2u, false);
         hwCtrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
         RTEST_CHECK(hwCtrl.state().keyMod.muteMask == 0x01u);
+
+        // 4. EDIT -> LEVEL unmutes latch-muted oscillators on CW turn and fades them in from 0%,
+        //    while CCW turns keep them muted without altering their remembered amplitude:
+        hwCtrl.onButtonEvent(ruido::ButtonId::PlayStop, true);
+        hwCtrl.onButtonEvent(ruido::ButtonId::PlayStop, false);
+        hwCtrl.onButtonEvent(ruido::ButtonId::Edit, true);
+        hwCtrl.onButtonEvent(ruido::ButtonId::Edit, false);
+        RTEST_CHECK(hwCtrl.hud().editPageOpen && hwCtrl.hud().mode == ruido::HudMode::Amplitude);
+        hwCtrl.tick(0.025f, tel);
+        RTEST_CHECK(hwCtrl.leds().whiteKeyLeds[ruido::kMuteWhiteKeyBase + 0u] < 0.01f);
+        const float preFadeAmp0 = hwCtrl.state().voices[0].amplitude;
+        RTEST_CHECK(preFadeAmp0 > 0.20f);
+        hwCtrl.onEncoderDelta(ruido::EncoderId::Knob1, -4);
+        RTEST_CHECK(hwCtrl.state().keyMod.muteMask == 0x01u);
+        RTEST_CHECK(nearF(hwCtrl.state().keyMod.voiceGainMul[0], 0.0f));
+        RTEST_CHECK(nearF(hwCtrl.state().voices[0].amplitude, preFadeAmp0));
+        hwCtrl.onEncoderDelta(ruido::EncoderId::Knob1, 2);
+        RTEST_CHECK(hwCtrl.state().keyMod.muteMask == 0x00u);
+        RTEST_CHECK(nearF(hwCtrl.state().keyMod.voiceGainMul[0], 1.0f));
+        RTEST_CHECK(!hwCtrl.state().voices[0].muted);
+        RTEST_CHECK(hwCtrl.state().voices[0].amplitude > 0.0f &&
+                    hwCtrl.state().voices[0].amplitude < 0.05f);
+        hwCtrl.tick(0.025f, tel);
+        RTEST_CHECK(hwCtrl.leds().whiteKeyLeds[ruido::kMuteWhiteKeyBase + 0u] > 0.70f);
+
+        // Also works when an oscillator was muted via latched SHIFT + SOLO on another oscillator:
+        hwCtrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+        hwCtrl.onWhiteKeyGate(ruido::kMuteWhiteKeyBase + 0u, true);
+        hwCtrl.onWhiteKeyGate(ruido::kMuteWhiteKeyBase + 0u, false);
+        hwCtrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+        RTEST_CHECK(hwCtrl.state().keyMod.muteMask == 0x0Eu);
+        hwCtrl.onEncoderDelta(ruido::EncoderId::Knob2, 2);
+        RTEST_CHECK(hwCtrl.state().keyMod.muteMask == 0x0Cu);
+        RTEST_CHECK(nearF(hwCtrl.state().keyMod.voiceGainMul[1], 1.0f));
+        RTEST_CHECK(!hwCtrl.state().voices[1].muted);
+        RTEST_CHECK(hwCtrl.state().voices[1].amplitude > 0.0f &&
+                    hwCtrl.state().voices[1].amplitude < 0.05f);
 
         // (g) Momentary 2C Center Stadium Capsule (`LATCH ON`, `LATCH OFF`, `SHIFT`, `FINE`,
         // `COARSE`) overlays `y = 96..120` for 1.0 s without hijacking Top Bar or active features:

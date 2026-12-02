@@ -1056,6 +1056,43 @@ void testClicklessTransitionsAndMonoPoly() {
                 "Transient volume blip when fading muted voice up from 0%% (peak=%.4f)",
                 static_cast<double>(maxFadePeak));
 
+    // Verify fading a console-key-muted high-amplitude (0.90) voice up from 0% via LEVEL never
+    // blips upward
+    st = makeRunningDefaultState();
+    st.voices[0].amplitude = 0.90f;
+    st.voices[0].muted = false;
+    st.keyMod.muteMask = 0x01u;
+    st.keyMod.voiceGainMul[0] = 0.0f;
+    for (size_t i = 1u; i < ruido::kNumOscillators; ++i) {
+        st.voices[i].muted = true;
+    }
+    engine.controlBus().publish(st);
+    engine.snapParametersToLatest();
+    for (int b = 0; b < 8; ++b) {
+        engine.processBlock(outL.data(), outR.data(), ruido::kBlockFrames);
+        engine.scopeBuffer().popBatch(drain.data(), drain.size());
+    }
+
+    // Simulate +1 clockwise LEVEL tick: clear latch mute and start fading in at 1%
+    st.keyMod.muteMask = 0x00u;
+    st.keyMod.voiceGainMul[0] = 1.0f;
+    st.voices[0].amplitude = 0.01f;
+    engine.controlBus().publish(st);
+    float maxKeyFadePeak = 0.0f;
+    for (int b = 0; b < 24; ++b) {
+        engine.processBlock(outL.data(), outR.data(), ruido::kBlockFrames);
+        engine.scopeBuffer().popBatch(drain.data(), drain.size());
+        for (size_t i = 0u; i < ruido::kBlockFrames; ++i) {
+            const float a = std::fabs(outL[i]);
+            if (a > maxKeyFadePeak) {
+                maxKeyFadePeak = a;
+            }
+        }
+    }
+    EXPECT_TRUE(maxKeyFadePeak < 0.015f,
+                "Transient volume blip when fading key-muted voice up from 0%% (peak=%.4f)",
+                static_cast<double>(maxKeyFadePeak));
+
     // Verify stepless C^1 log-octave frequency glide across discrete encoder steps (zero plateaus,
     // zero overshoot, zero t=0 velocity kink)
     ruido::LogFreqSmoother logSm;
