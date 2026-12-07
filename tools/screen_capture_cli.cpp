@@ -210,6 +210,7 @@ struct Harness {
     std::array<float, ruido::kBlockFrames> outL{};
     std::array<float, ruido::kBlockFrames> outR{};
     std::array<uint16_t, kW * kH> fb{};
+    float midiClockTimeSec = 1.0f;
 
     void initColdBoot() {
         engine.init(ruido::kBaseSampleRate);
@@ -217,6 +218,7 @@ struct Harness {
         ctrl.attachControlBus(&engine.controlBus());
         engine.snapParametersToLatest();
         renderer.reset();
+        midiClockTimeSec = 1.0f;
     }
 
     void recallSceneClean(int scene1Based) {
@@ -539,6 +541,22 @@ int main() {
             }
             h.ctrl.loadLivePatch(ruido::encodePatchSnapshot(st));
             h.engine.snapParametersToLatest();
+        } else if (cmd == "MIDI_MSG") {
+            int st = 0;
+            int d1 = 0;
+            int d2 = 0;
+            iss >> st >> d1 >> d2;
+            h.ctrl.onMidiMessage(static_cast<uint8_t>(st & 0xFF), static_cast<uint8_t>(d1 & 0x7F),
+                                 static_cast<uint8_t>(d2 & 0x7F));
+        } else if (cmd == "MIDI_CLOCK") {
+            float bpm = 120.0f;
+            int nTicks = 24;
+            iss >> bpm >> nTicks;
+            const float dtTick = 60.0f / (bpm * 24.0f);
+            for (int k = 0; k < nTicks; ++k) {
+                h.ctrl.onMidiRealtime(0xF8u, h.midiClockTimeSec);
+                h.midiClockTimeSec += dtTick;
+            }
         } else if (cmd == "DUMP_GENERIC_KEYBOARD") {
             std::string path;
             iss >> path;

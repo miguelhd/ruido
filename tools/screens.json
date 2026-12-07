@@ -297,6 +297,55 @@
         { "op": "step", "frames": 72 }
       ],
       "checks": { "min_lit_px": 3500, "max_lit_px": 22000, "pure_bw": true }
+    },
+    {
+      "id": "23-seq-midi-monitor",
+      "category": "system",
+      "summary": "SEQ (MIDI) 4-track live note monitor in 4-CH GATE mode synced to 120 BPM EXT with active notes across OSC 1-4 and TAIL / CH / CLOCK / RUN/STOP controls.",
+      "steps": [
+        { "op": "init_playing", "frames": 20 },
+        { "op": "tap", "button": "Seq" },
+        { "op": "turn", "encoder": "Select", "ticks": 4 },
+        { "op": "midi_clock", "bpm": 120.0, "ticks": 36 },
+        { "op": "step", "frames": 18 },
+        { "op": "midi_msg", "status": 144, "data1": 48, "data2": 96 },
+        { "op": "midi_msg", "status": 145, "data1": 55, "data2": 88 },
+        { "op": "step", "frames": 18 },
+        { "op": "midi_msg", "status": 128, "data1": 48, "data2": 0 },
+        { "op": "midi_msg", "status": 146, "data1": 64, "data2": 92 },
+        { "op": "step", "frames": 12 },
+        { "op": "midi_msg", "status": 144, "data1": 43, "data2": 84 },
+        { "op": "midi_msg", "status": 129, "data1": 55, "data2": 0 },
+        { "op": "step", "frames": 18 },
+        { "op": "midi_msg", "status": 128, "data1": 43, "data2": 0 },
+        { "op": "midi_msg", "status": 130, "data1": 64, "data2": 0 },
+        { "op": "midi_msg", "status": 145, "data1": 52, "data2": 100 },
+        { "op": "step", "frames": 12 },
+        { "op": "midi_msg", "status": 144, "data1": 50, "data2": 108 },
+        { "op": "midi_msg", "status": 147, "data1": 60, "data2": 76 },
+        { "op": "step", "frames": 16 },
+        { "op": "midi_msg", "status": 128, "data1": 50, "data2": 0 },
+        { "op": "midi_msg", "status": 129, "data1": 52, "data2": 0 },
+        { "op": "midi_msg", "status": 131, "data1": 60, "data2": 0 },
+        { "op": "step", "frames": 10 },
+        { "op": "midi_msg", "status": 144, "data1": 48, "data2": 110 },
+        { "op": "midi_msg", "status": 145, "data1": 55, "data2": 94 },
+        { "op": "midi_msg", "status": 146, "data1": 62, "data2": 86 },
+        { "op": "midi_clock", "bpm": 120.0, "ticks": 12 },
+        { "op": "step", "frames": 14 }
+      ],
+      "checks": { "min_lit_px": 2500, "max_lit_px": 24000, "pure_bw": true }
+    },
+    {
+      "id": "24-seq-midi-waiting",
+      "category": "system",
+      "summary": "SEQ (MIDI) clean empty state (MIDI OFF / NO SIGNAL / WAITING FOR MIDI) when no MIDI cable or signal is present.",
+      "steps": [
+        { "op": "init_playing", "frames": 20 },
+        { "op": "tap", "button": "Seq" },
+        { "op": "step", "frames": 18 }
+      ],
+      "checks": { "min_lit_px": 600, "max_lit_px": 12000, "pure_bw": true }
     }
   ]
 }
