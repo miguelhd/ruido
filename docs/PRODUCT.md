@@ -72,7 +72,7 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   - **`LFO`:** Selects `LFO A1-B4` (`8` slots).
   - **`EDIT`:** Steps between `LEVEL` and `PAN`.
   - **`SEL`:** Steps across `1/3 LIVE MIXER`, `2/3 CIRCUIT LAB`, and `3/3 RHYTHM LAB`.
-  - **`SAVE`:** Steps across `SAVE SCENE`, `DELETE SCENE`, and `INIT SCENE`.
+  - **`SAVE`:** Steps across `STORE SCENE`, `DELETE SCENE`, and `INIT SCENE`.
   - **`SEQ`:** Steps across MIDI note modes (`OFF`, `4-CH GATE`, `CHORD DRONE`, `CHORD GATE`, `POLY HOCKET`, `PING 1-4`).
   - **`GLOBAL CONFIG`:** Moves the row highlight up and down.
 - **`PRESETS` (Encoder):** Continuous `360°` circular morph across `Scene 1-4` (`1 -> 2 -> 3 -> 4 -> 1`), lighting `Keys 9-12` with the live scene blend while turning. Empty slots are skipped, and manual knob edits crossfade onto the loop without jumps (`OCT-` for fine morphs, `OCT+` for whole-scene steps).
@@ -82,7 +82,7 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
 - **`PLAY/STOP`:** Boots off; toggles audio output on and off with a short fade and pauses live visual and LED modulation while stopped (`Green` LED when off, `Red` LED when on).
 - **`HOME`:** Returns to the clean scope in one tap from any open page, modifier, or toast. From the clean scope, repeated taps cycle `FREQUENCY -> DUTY -> DRIFT -> Clean Scope` (`LED` is `100%` on all Home states and `15%` when another page is open).
 - **`SAVE`:** Three-step scene manager (`LED` is off on an unmodified scene, pulses slowly when live edits exist, and blinks while open):
-  - `1st tap` (`SAVE SCENE`): Blinks all 4 scene keys (`Keys 9-12`) slowly; tap one to save.
+  - `1st tap` (`STORE SCENE`): Blinks all 4 scene keys (`Keys 9-12`) slowly; tap one to store.
   - `2nd tap` or `SELECT` (`DELETE SCENE`): Blinks occupied scene keys rapidly; tap one to clear it to `EMPTY`.
   - `3rd tap` or `SELECT` (`INIT SCENE`): Pulses all 4 scene keys in a calm double-flash loop; tap one to set it to a neutral sound.
   - `4th tap` or `HOME`: Exits without changes.
