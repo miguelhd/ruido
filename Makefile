@@ -66,6 +66,7 @@ UI_SRCS := \
 	src/ui/HudGraphs.cpp \
 	src/ui/HudGlobalViews.cpp \
 	src/ui/HudKeybedView.cpp \
+	src/ui/HudMidiSeqView.cpp \
 	src/ui/HudSceneView.cpp \
 	src/ui/HudHeader.cpp \
 	src/ui/HudChrome.cpp \

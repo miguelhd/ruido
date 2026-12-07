@@ -110,7 +110,7 @@ class RuidoController {
     KnobBankMode baseKnobBank() const noexcept;
     bool anyPageOpen() const noexcept {
         return hud_.freqPageOpen || hud_.fxPageOpen || hud_.panPageOpen || hud_.lfoPageOpen ||
-               hud_.editPageOpen || hud_.configPageOpen || hud_.selPageOpen;
+               hud_.editPageOpen || hud_.configPageOpen || hud_.selPageOpen || hud_.seqPageOpen;
     }
     void exitConfigSubView() noexcept;
     void performFactoryReset() noexcept;
@@ -167,13 +167,16 @@ class RuidoController {
     uint8_t savedSlotMask_ = 0u;
     int8_t selectTickAccum_ = 0;
     int8_t targetTickAccum_ = 0;
+    int8_t lfoRateTickAccum_ = 0;
     int8_t configTickAccum_ = 0;
+    std::array<int8_t, kNumOscillators> seqKnobTickAccum_{0, 0, 0, 0};
     uint8_t shiftBlinkPhaseQ8_ = 64u;
     uint8_t knobFocusMask_ = 0u;
     std::array<uint8_t, kNumOscillators> knobTurnHoldQ8_{};
     HudMode latchedHudMode_ = HudMode::None;
     ButtonId latchedButton_ = ButtonId::Count;
     uint16_t capsuleTimerTenthsMs_ = 0u;
+    float midiSilenceSec_ = 0.0f;
     float masterPot_ = 0.85f;
     float masterPotHudAnchor_ = 0.85f;
 };

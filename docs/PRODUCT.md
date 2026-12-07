@@ -57,7 +57,7 @@ Reference faceplate photo: [`docs/assets/fm1-front-panel.png`](assets/fm1-front-
 ```
 
 ### 3.1 Top-Right Encoders (`KNOB 1-4`)
-At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed play, `KNOB 1-4` control **`Osc 1-4 Frequency`**. Opening `HOME (DUTY / DRIFT)`, `FX`, `EDIT`, or `LFO` maps `KNOB 1-4` to that page's parameters while open.
+At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed play, `KNOB 1-4` control **`Osc 1-4 Frequency`**. Opening `HOME (DUTY / DRIFT)`, `FX`, `EDIT`, `LFO`, or `SEQ` (when active) maps `KNOB 1-4` to that page's parameters while open.
 
 ### 3.2 Top-Left Controls & Rate Modifiers
 - **`MASTER` (Pot):** Hardware master output volume.
@@ -73,6 +73,7 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   - **`EDIT`:** Steps between `LEVEL` and `PAN`.
   - **`SEL`:** Steps across `1/3 LIVE MIXER`, `2/3 CIRCUIT LAB`, and `3/3 RHYTHM LAB`.
   - **`SAVE`:** Steps across `STORE SCENE`, `DELETE SCENE`, and `INIT SCENE`.
+  - **`SEQ`:** Steps across MIDI note modes (`OFF`, `4-CH GATE`, `CHORD DRONE`, `CHORD GATE`, `POLY HOCKET`, `PING 1-4`).
   - **`GLOBAL CONFIG`:** Moves the row highlight up and down.
 - **`PRESETS` (Encoder):** Continuous `360°` circular morph across `Scene 1-4` (`1 -> 2 -> 3 -> 4 -> 1`), lighting `Keys 9-12` with the live scene blend while turning. Empty slots are skipped, and manual knob edits crossfade onto the loop without jumps (`OCT-` for fine morphs, `OCT+` for whole-scene steps).
 - **`OCT-` / `OCT+` (Momentary Rate Modifiers):** Hold `OCT-` for `FINE` resolution or `OCT+` for `COARSE` range on any continuous encoder. Releasing the button returns to `STANDARD` rate.
@@ -92,18 +93,19 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   - **Shared Destinations (`A` & `B`):** `FREQ`, `DUTY`, `LPF`, `LP RES`, `HPF`, `HP RES`, `LEVEL`, `PAN` (summed when `A` and `B` share a target).
   - **Cross-Modulation (`B` only):** `A1-A4 RATE` (`±6 oct`) and `A1-A4 DEPTH`.
   - **Shape (`0-100%`):** Continuous morph across `Sine -> Triangle -> Sawtooth -> Square -> Smooth Random`.
-  - **Rate:** `0.01 Hz` to `2,000 Hz`.
-- **`GLO`:** Opens and closes **`GLOBAL CONFIG`**:
+  - **Rate:** `0.01 Hz` to `2,000 Hz` on decade-aligned integer-milliHz detents across `FINE`, `STANDARD`, and `COARSE` gears so every LFO lands cleanly on exact integers and clean decimals.
+- **`SEQ` (`MIDI`):** Opens the **4-Track MIDI Note Monitor & Config** page (`LED` sleeps `0%` dark when standalone/unused, wakes to `15%` + activity glint on TRS/USB MIDI traffic or when a MIDI mode is armed, and lights `100%` while open; always tappable). When no MIDI signal is active and mode is `OFF`, displays a clean `WAITING FOR MIDI` empty state with tracks and bottom knobs hidden; receiving TRS/USB MIDI or selecting a mode reveals the beat-locked `OSC 1-4` note monitor (`Note On -> Note Off` phosphor bars, live note readouts, incoming `BPM EXT`) and 4 knobs (`KNOB 1 = TAIL` `15 ms - 1.5 s` / `OPEN`, `KNOB 2 = CH` `OMNI` / `1-16` / `1-4`, `KNOB 3 = CLOCK` `AUTO` / `OFF`, `KNOB 4 = RUN/STOP` `OFF` / `BEAT 1` / `SYNC`). External `24 PPQN` MIDI clock (`0xF8`) smoothly phase-locks `RHYTHM LAB` / `TAP` and releases back to internal tempo after `1.5 s` of silence; after `8 s` of total MIDI silence (with no held notes), the view returns to `NO SIGNAL`.
+- **`GLO`:** Opens and closes **`GLOBAL CONFIG`** (9 rows):
   1. **`Output Routing`:** `STEREO` / `MONO`.
   2. **`Key Sensitivity`:** `VERY HIGH` / `HIGH` / `MEDIUM` *(default)* / `LOW` / `VERY LOW`. Pressing any of the 20 pressure keys while this row is selected shows a live pressure meter on the row.
   3. **`Mute Mode`:** `LATCHING` *(default)* / `MOMENTARY` (applies to `MUTE 1-4` and `SOLO 1-4`).
   4. **`Scene Mode`:** `LATCHING` *(default)* / `MOMENTARY` (`LATCHING` stays on the recalled scene; `MOMENTARY` morphs back on key release).
   5. **`MIDI Clock In`:** `AUTO` *(default, syncs `30-300 BPM` `24 PPQN` clock over 3.5 mm TRS and USB-C MIDI)* / `OFF`.
-  6. **`MIDI Transport In`:** `OFF` *(default)* / `BAR RESET` *(realigns Beat 1 on MIDI Start without stopping audio)* / `RUN/STOP` *(starts and mutes audio with MIDI Start/Continue/Stop)*.
+  6. **`MIDI Run/Stop`:** `OFF` *(default)* / `BEAT 1` *(realigns Beat 1 on MIDI Start without stopping audio)* / `SYNC` *(starts and mutes audio with MIDI Start/Continue/Stop)*.
   7. **`MIDI Channel In`:** `OMNI` *(default)* / `CH 1-16`.
   8. **`Factory Reset`:** Six-detent confirmation on `ALGORITHM` (`CCW` cancels) for **`Factory Presets`** (restores default sound, all 4 scenes, and config) or **`Clean Init`** (loads an unmodulated startup sound, clears scenes to `EMPTY`, and keeps config).
   9. **`About`:** Displays version, instrument summary, author, license, user guide URL (`noisexrecords.com/ruido`), and repository URL.
-- **`ENV`, `ARP`, `SEQ`, `REC`:** Unassigned (`0%` LED at rest). A press nudges the scope horizontally and flashes the button LED with no change to audio or open pages.
+- **`ENV`, `ARP`, `REC`:** Unassigned (`0%` LED at rest). A press nudges the scope horizontally and flashes the button LED with no change to audio or open pages.
 
 ---
 
@@ -165,7 +167,7 @@ Uses the internal `20-3,000 BPM` clock (`SHIFT + ALGORITHM`), live `TAP` (`POLY`
 - **Monochrome Oscilloscope:** Black-and-white waveform display of all four voices and the stereo mix at a constant vertical scale. When audio stops, the trace settles to a flat center line.
 - **Three-Zone Screen Layout:**
   - **Top Bar:** Displays active parameter titles, voice/slot qualifiers, `FINE` / `COARSE` badges, 4-dot scene morph indicators, and live values. Off-page adjustments on a pinned page appear as `1.5 s` top-bar toasts and leave the open view in place.
-  - **Center View:** Displays the live waveform, the active parameter graph (`FX` filter response, `LFO` waveform, `LEVEL` bars and overdrive cap, `PAN` stereo field, `DUTY` / `DRIFT` overlays, `RAIL COUPLING`), the `GLOBAL CONFIG` list, or the `SEL` / `SHIFT` / `SAVE` keybed diagrams.
+  - **Center View:** Displays the live waveform, the active parameter graph (`FX` filter response, `LFO` waveform, `LEVEL` bars and overdrive cap, `PAN` stereo field, `DUTY` / `DRIFT` overlays, `RAIL COUPLING`), the `SEQ` 4-track MIDI note monitor, the `GLOBAL CONFIG` list, or the `SEL` / `SHIFT` / `SAVE` keybed diagrams.
   - **Bottom Strip:** Displays `KNOB 1-4` gauges, numerical values, and per-voice `FX` / `LFO A` / `LFO B` status dots on parameter pages, or 1-line control descriptions on keybed views.
 - **Transitions & System Screens:** All overlays fade in and out over `150 ms`. System screens handle USB firmware updates (`Scenes 1-4` preserved), `Hold OCT-` USB rescue mode, and fault diagnostics.
 - **42-LED Brightness Levels:** LEDs turn off (`0%`) on unassigned controls and muted voices, sit at `15%` on available controls at rest, pulse slowly when `FX`, `LFO`, or unsaved `SAVE` state is active in the background, use three brightness groups across the 20 pressure keys, and light to `100%` on the active page or held control.
@@ -175,7 +177,7 @@ Uses the internal `20-3,000 BPM` clock (`SHIFT + ALGORITHM`), live `TAP` (`POLY`
 ## 6. Explicit Non-Goals
 
 Ruido excludes:
-- Multi-track step sequencers, piano rolls, or arpeggiators.
-- Chromatic MIDI note polyphony or voice-stealing envelopes.
+- Built-in multi-track step sequencers, piano rolls, or arpeggiators.
+- Multi-stage ADSR polyphonic synth architectures (MIDI input is built for modular 4-voice gating, chord transposition, hocketing, and vactrol LPG pinging).
 - Built-in time-based effects (reverb, delay, chorus): Ruido is a dry sound source for external pedals and modular gear.
 - Nested menus or file browsers.

@@ -404,6 +404,23 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
         }
         break;
     }
+    case HudMode::MidiSeq: {
+        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "MIDI");
+        const auto mIdx = static_cast<uint8_t>(hud.config.midiNoteMode);
+        size_t sp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " ");
+        appendStr(out.leftSuffix, sp, sizeof(out.leftSuffix),
+                  kMidiNoteModeLabels[(mIdx < kNumMidiNoteModes) ? mIdx : 0u]);
+        if (hud.midiClockSynced) {
+            formatClockBpm(out.rightText, sizeof(out.rightText), hud.effectiveClockBpm, true,
+                           false);
+        } else if (hud.midiActivitySeen) {
+            formatClockBpm(out.rightText, sizeof(out.rightText), hud.effectiveClockBpm, false,
+                           false);
+        } else {
+            appendStr(out.rightText, 0u, sizeof(out.rightText), "NO SIGNAL");
+        }
+        break;
+    }
     case HudMode::KeyboardModel:
     case HudMode::KeyboardPlay:
     case HudMode::ShiftMap:

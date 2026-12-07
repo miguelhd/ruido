@@ -569,7 +569,7 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
     RTEST_CHECK(!ctrl.state().global.monoCollapse);
 
     // Row 1 (Key Sensitivity): MEDIUM (default) <-> VERY HIGH .. VERY LOW, label fits beside value
-    static_assert(ruido::kNumGlobalConfigItems == 10u, "GLOBAL CONFIG must have 10 items");
+    static_assert(ruido::kNumGlobalConfigItems == 9u, "GLOBAL CONFIG must have 9 items");
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
     RTEST_CHECK(ctrl.hud().configCursor == 1u);
     RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::PressureTouch),
@@ -702,98 +702,118 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
     RTEST_CHECK(ctrl.hud().config.snapMode == ruido::KeySwitchMode::Latching);
 
-    // Row 4 (MIDI Clock In): AUTO (default) <-> OFF via SELECT/ALGORITHM
+    // Dedicated SEQ MIDI page: SELECT cycles Note Mode, KNOB 1-4 = DECAY / CH / CLOCK / TRANS,
+    // sleeping 0% LED wakes to 15%+ on MIDI activity, and 4-track CRT note monitor renders cleanly
+    ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
+    ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
+    ctrl.tick(0.025f, tel);
+    RTEST_CHECK(nearF(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Seq)], 0.0f));
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false);
+    RTEST_CHECK(ctrl.hud().seqPageOpen && ctrl.hud().mode == ruido::HudMode::MidiSeq &&
+                ctrl.hud().knobBank == ruido::KnobBankMode::MidiSeq);
+    ctrl.tick(0.025f, tel);
+    RTEST_CHECK(nearF(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Seq)], 1.0f));
+    RTEST_CHECK(nearF(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Home)], 0.15f));
+
+    // Clean empty state when NO SIGNAL & MIDI mode is OFF: bottom knob strip is hidden & knobs
+    // ignore blind turns until MIDI arrives or SELECT picks a mode!
+    RTEST_CHECK(!ruido::isMidiSeqActive(ctrl.hud()));
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob2, 4);
+    RTEST_CHECK(ctrl.hud().config.midiChannel == 0u);
+    for (int f = 0; f < 8; ++f) {
+        ctrl.tick(0.025f, tel);
+        renderer.prepareFrame(0.025f, quietSt, ctrl.hud(), tel);
+    }
+    verifyViewStripsAndCenter(false); // Bottom strip completely blank in NO SIGNAL empty state!
+
+    // SELECT steps OFF -> 4-CH GATE -> ... -> PING 1-4 -> OFF
+    RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::Off);
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
+    RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::FourChGate);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 40);
+    RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::PingVoices);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, -16); // Back to 4-CH GATE
+    RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::FourChGate);
+
+    // KNOB 1 (DECAY), KNOB 2 (CH 0..16), KNOB 3 (CLOCK AUTO/OFF), KNOB 4 (TRANS OFF/BAR/RUN)
+    const uint8_t initDecay = ctrl.hud().config.midiLpgDecayCc72;
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob1, 20);
+    RTEST_CHECK(ctrl.hud().config.midiLpgDecayCc72 > initDecay);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob1, -20);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob2, 4);
+    RTEST_CHECK(ctrl.hud().config.midiChannel == 1u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob2, 80);
+    RTEST_CHECK(ctrl.hud().config.midiChannel == 16u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob2, -80);
+    RTEST_CHECK(ctrl.hud().config.midiChannel == 0u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob3, -4);
+    RTEST_CHECK(ctrl.hud().config.clockSync == ruido::ClockSyncMode::Internal);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob3, 4);
+    RTEST_CHECK(ctrl.hud().config.clockSync == ruido::ClockSyncMode::Auto);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, 4);
+    RTEST_CHECK(ctrl.hud().config.midiTransport == ruido::MidiTransportMode::PhaseOnly);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, 4);
+    RTEST_CHECK(ctrl.hud().config.midiTransport == ruido::MidiTransportMode::RunStop);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, -8);
+    RTEST_CHECK(ctrl.hud().config.midiTransport == ruido::MidiTransportMode::Off);
+
+    // Send live MIDI notes on CH 1 & CH 2 and verify 4-track SEQ CRT strip-height equivalence!
+    ctrl.onMidiMessage(0x90u, 60u, 96u); // CH 1 -> OSC 1 C4
+    ctrl.onMidiMessage(0x91u, 55u, 80u); // CH 2 -> OSC 2 G3
+    RTEST_CHECK(ctrl.hud().midiActivitySeen && ctrl.hud().midiVoiceNote[0] == 60 &&
+                ctrl.hud().midiVoiceNote[1] == 55);
+    for (int f = 0; f < 10; ++f) {
+        ctrl.tick(0.025f, tel);
+        renderer.prepareFrame(0.025f, ctrl.state(), ctrl.hud(), tel);
+    }
+    verifyViewStripsAndCenter(true); // 4-track MIDI view + standard 4-knob bottom legend!
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, -40); // Back to OFF
+    RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::Off);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false); // Close SEQ -> LED stays awake (>= 15%)
+    ctrl.tick(0.025f, tel);
+    RTEST_CHECK(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Seq)] >= 0.15f);
+    // Release notes & tick 8.5 s of silence -> drops back to NO SIGNAL and dims SEQ LED to 0%
+    ctrl.onMidiMessage(0x80u, 60u, 0u);
+    ctrl.onMidiMessage(0x81u, 55u, 0u);
+    for (int i = 0; i < 45; ++i) {
+        ctrl.tick(0.20f, tel);
+    }
+    RTEST_CHECK(!ctrl.hud().midiActivitySeen);
+    RTEST_CHECK(nearF(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Seq)], 0.0f));
+
+    // Re-open GLOBAL CONFIG at Row 3 (Scene Mode) and test Rows 4..6 (MIDI Clock/Run-Stop/Channel)
+    // plus Rows 7..8 (Factory Reset, About)
+    ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
+    ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
+    for (int f = 0; f < 8; ++f) {
+        ctrl.tick(0.025f, tel);
+        renderer.prepareFrame(0.025f, quietSt, ctrl.hud(), tel);
+    }
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Row 4: MIDI Clock In
     RTEST_CHECK(ctrl.hud().configCursor == 4u);
     RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::ClockSync),
                             "MIDI Clock In") == 0);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::ClockSync,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "AUTO") == 0);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -4);
+    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -4); // AUTO -> OFF
     RTEST_CHECK(ctrl.hud().config.clockSync == ruido::ClockSyncMode::Internal);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::ClockSync,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "OFF") == 0);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
+    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4); // OFF -> AUTO
     RTEST_CHECK(ctrl.hud().config.clockSync == ruido::ClockSyncMode::Auto);
 
-    // Row 5 (MIDI Transport In): OFF (default) -> PHASE -> RUN/STOP via SELECT/ALGORITHM
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Row 5: MIDI Run/Stop
     RTEST_CHECK(ctrl.hud().configCursor == 5u);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::MidiTransport),
-                            "MIDI Transport In") == 0);
-    RTEST_CHECK(ctrl.hud().config.midiTransport == ruido::MidiTransportMode::Off);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MidiTransport,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "OFF") == 0);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
+    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4); // OFF -> BEAT 1
     RTEST_CHECK(ctrl.hud().config.midiTransport == ruido::MidiTransportMode::PhaseOnly);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MidiTransport,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "PHASE") == 0);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
-    RTEST_CHECK(ctrl.hud().config.midiTransport == ruido::MidiTransportMode::RunStop);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MidiTransport,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "RUN/STOP") == 0);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -8);
-    RTEST_CHECK(ctrl.hud().config.midiTransport == ruido::MidiTransportMode::Off);
+    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -4); // BEAT 1 -> OFF
 
-    // Row 6 (MIDI Channel In): OMNI (default) <-> CH 1..CH 16 + scrolled 6-row viewport check
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Row 6: MIDI Channel In
     RTEST_CHECK(ctrl.hud().configCursor == 6u);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::MidiChannel),
-                            "MIDI Channel In") == 0);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MidiChannel,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "OMNI") == 0);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
-    RTEST_CHECK(ctrl.hud().config.midiChannel == 1u);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MidiChannel,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "CH 1") == 0);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 80); // Clamped at CH 16
-    RTEST_CHECK(ctrl.hud().config.midiChannel == 16u);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MidiChannel,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "CH 16") == 0);
-    renderer.prepareFrame(0.025f, quietSt, ctrl.hud(), tel);
-    verifyViewStripsAndCenter(false); // Scrolled 6-row viewport renders cleanly without bottom bar
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -80); // Clamped back to OMNI (0)
-    RTEST_CHECK(ctrl.hud().config.midiChannel == 0u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 8); // OMNI -> CH 2
+    RTEST_CHECK(ctrl.hud().config.midiChannel == 2u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -8); // CH 2 -> OMNI
 
-    // Row 7 (MIDI Notes In): OFF (default) <-> 4-CH GATE / CHORD DRONE / CHORD GATE /
-    // POLY HOCKET / PING 1-4; verify every label fits cleanly beside "MIDI Notes In"
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Row 7: Factory Reset
     RTEST_CHECK(ctrl.hud().configCursor == 7u);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::MidiNoteMode),
-                            "MIDI Notes In") == 0);
-    RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::Off);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MidiNoteMode,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "OFF") == 0);
-    for (const char* lbl : ruido::kMidiNoteModeLabels) {
-        RTEST_CHECK(ruido::measureSansText(ruido::kFontSansMedium, "MIDI Notes In", 0) +
-                        ruido::measureSansText(ruido::kFontSansMedium, lbl, 0) + 12 <
-                    224 - 16);
-    }
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
-    RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::FourChGate);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 40); // Clamped at PING 1-4
-    RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::PingVoices);
-    RTEST_CHECK(std::strcmp(ruido::globalConfigValueLabel(ruido::ConfigItemId::MidiNoteMode,
-                                                          ctrl.hud().config, ctrl.state().global),
-                            "PING 1-4") == 0);
-    renderer.prepareFrame(0.025f, quietSt, ctrl.hud(), tel);
-    verifyViewStripsAndCenter(false);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -40); // Back to OFF default
-    RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::Off);
-
-    // Rows 8..9: Operational sub-screens (Factory Reset, About)
-    // 8a. FACTORY RESET requires 6 CW detents (24 ticks), cancels on CCW, and resets NVS + patch
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
-    RTEST_CHECK(ctrl.hud().configCursor == 8u);
     RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::FactoryReset),
                             "Factory Reset") == 0);
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
@@ -831,12 +851,7 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
 
     ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
     ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Back to row 8 if needed (preserved at 8)
-    RTEST_CHECK(ctrl.hud().configCursor >= 8u);
-    if (ctrl.hud().configCursor != 8u) {
-        ctrl.onEncoderDelta(ruido::EncoderId::Select, -4);
-    }
-    RTEST_CHECK(ctrl.hud().configCursor == 8u);
+    RTEST_CHECK(ctrl.hud().configCursor == 7u);
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);  // Enter confirm
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 24); // 6 CW detents -> confirm reset!
     RTEST_CHECK(ctrl.hud().configSubView == ruido::ConfigSubView::FactoryResetDone);
@@ -848,24 +863,21 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
     ctrl.onEncoderDelta(ruido::EncoderId::Select, -4);
     RTEST_CHECK(ctrl.hud().configSubView == ruido::ConfigSubView::List);
 
-    // 8a-bis. CLEAN INIT selector inside Factory Reset: SELECT switches mode (resetting progress),
-    //         restores original startup sound (55/82.41/110.15/164.81 Hz, 50% duty, open filters,
-    //         0% LFOs), clears Scenes 1-4 to EMPTY, and preserves GLOBAL CONFIG (Output Routing,
-    //         MIDI Channel, MIDI Notes In, Key Sensitivity)!
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, -32); // Row 0: Output Routing
+    // 8a-bis. CLEAN INIT selector inside Factory Reset: preserves Output Routing + SEQ MIDI config!
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, -36); // Row 0: Output Routing
     RTEST_CHECK(ctrl.hud().configCursor == 0u);
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4); // Set Output Routing = MONO
     RTEST_CHECK(ctrl.state().global.monoCollapse);
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 24); // Row 6: MIDI Channel In
-    RTEST_CHECK(ctrl.hud().configCursor == 6u);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 12); // Set MIDI Channel = CH 3
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 16); // MIDI Note Mode = POLY HOCKET (4)
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob2, 12);  // MIDI Channel = CH 3
     RTEST_CHECK(ctrl.hud().config.midiChannel == 3u);
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Row 7: MIDI Notes In
-    RTEST_CHECK(ctrl.hud().configCursor == 7u);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 16); // Set MIDI Notes In = POLY HOCKET (4)
     RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::PolyHocket);
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Row 8: Factory Reset
-    RTEST_CHECK(ctrl.hud().configCursor == 8u);
+    ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
+    ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 28); // Row 7: Factory Reset
+    RTEST_CHECK(ctrl.hud().configCursor == 7u);
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4); // Enter Factory Reset
     RTEST_CHECK(ctrl.hud().configSubView == ruido::ConfigSubView::FactoryResetConfirm);
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 12); // Half-arm (12 ticks = 50%)
@@ -934,13 +946,13 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
     ctrl.onEncoderDelta(ruido::EncoderId::Select, -4);
     RTEST_CHECK(ctrl.hud().configSubView == ruido::ConfigSubView::List);
 
-    // 8b. ABOUT credits (last row = 9): clamped at bottom, UTF-8 'á' acute width,
+    // 8b. ABOUT credits (last row = 8): clamped at bottom, UTF-8 'á' acute width,
     //     flush-left x=10 alignment across header wordmark & body rows, and monochrome render
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 16); // Clamped at last row (9)
-    RTEST_CHECK(ctrl.hud().configCursor == 9u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 16); // Clamped at last row (8)
+    RTEST_CHECK(ctrl.hud().configCursor == 8u);
     RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::Credits), "About") ==
                 0);
-    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.8.2") == 0);
+    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.9.0") == 0);
     RTEST_CHECK(ruido::measureSansText(ruido::kFontSansMedium, "Hern\xC3\xA1ndez", 0) ==
                 ruido::measureSansText(ruido::kFontSansMedium, "Hernandez", 0));
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
@@ -4799,16 +4811,16 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
     ctrl.onMidiRealtime(0xFAu, 0.900f); // Default OFF ignores 0xFA Start (bar phase untouched)
     RTEST_CHECK(ctrl.state().global.clockResetSeq == seqBeforeOffStart);
 
-    // Switch MIDI TRANSPORT IN -> PHASE and verify 0xFA Start resets Beat-1 bar phase
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 20);   // Row 5: MIDI TRANSPORT IN
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4); // OFF -> PHASE
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
+    // Switch SEQ -> TRANS (KNOB 4) to BAR (PhaseOnly) and verify 0xFA Start resets Beat-1 phase
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, 4); // OFF -> BAR (PhaseOnly)
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false);
     RTEST_CHECK(ctrl.hud().config.midiTransport == ruido::MidiTransportMode::PhaseOnly);
 
     const uint8_t seqBeforeStart = ctrl.state().global.clockResetSeq;
+    const uint8_t tickSeqBefore = ctrl.state().global.midiClockTickSeq;
     ctrl.onMidiRealtime(0xFAu, 1.000f); // MIDI Start in PHASE mode
     RTEST_CHECK(ctrl.state().global.clockResetSeq == static_cast<uint8_t>(seqBeforeStart + 1u));
 
@@ -4820,6 +4832,9 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
         tMsg += dt140;
     }
     RTEST_CHECK(ctrl.hud().midiClockSynced);
+    RTEST_CHECK(ctrl.state().global.midiClockTickSeq == static_cast<uint8_t>(tickSeqBefore + 36u));
+    RTEST_CHECK(ctrl.state().global.midiClockPhase01 >= 0.0f &&
+                ctrl.state().global.midiClockPhase01 < 1.0f);
     RTEST_CHECK(std::fabs(ctrl.hud().effectiveClockBpm - 140.0f) < 0.4f);
     RTEST_CHECK(std::fabs(ctrl.state().global.clockBpm - 140.0f) < 0.4f);
 
@@ -4868,18 +4883,16 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
     RTEST_CHECK(ctrl.hud().midiClockSynced);
     RTEST_CHECK(std::fabs(ctrl.hud().effectiveClockBpm - 125.0f) < 1.5f);
 
-    // GLOBAL CONFIG -> MIDI CLOCK IN: OFF ignores external clock immediately
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, -4); // Row 5 -> Row 4: MIDI CLOCK IN
-    RTEST_CHECK(ctrl.hud().configCursor == 4u);
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -4); // AUTO -> OFF
+    // SEQ -> CLOCK (KNOB 3): OFF ignores external clock immediately
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob3, -4); // AUTO -> OFF
     RTEST_CHECK(!ctrl.hud().midiClockSynced);
     RTEST_CHECK(nearF(ctrl.state().global.clockBpm, 120.0f));
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4); // OFF -> AUTO
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob3, 4); // OFF -> AUTO
     RTEST_CHECK(ctrl.hud().midiClockSynced);
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false);
 
     // 1.6 s cable-unplug timeout falls back cleanly to 120 BPM; 0xFC Stop releases lock while
     // PHASE (default) leaves masterRun untouched
@@ -4899,17 +4912,16 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
     RTEST_CHECK(ctrl.state().global.masterRun);
     RTEST_CHECK(nearF(ctrl.state().global.clockBpm, 120.0f));
 
-    // MIDI TRANSPORT IN == RUN/STOP couples 0xFA/0xFB/0xFC to masterRun when MIDI CLOCK IN == AUTO
+    // SEQ -> TRANS (KNOB 4) == RUN couples 0xFA/0xFB/0xFC to masterRun when CLOCK == AUTO;
+    // SEQ -> CH (KNOB 2) filters MIDI channels
     RTEST_CHECK(ctrl.acceptsMidiChannel(0x90u)); // Default OMNI accepts CH 1..16
     RTEST_CHECK(ctrl.acceptsMidiChannel(0x9Fu));
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);     // Row 5: MIDI TRANSPORT IN
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);  // PHASE -> RUN/STOP
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);     // Row 6: MIDI CHANNEL IN
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 16); // OMNI -> CH 4
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-    ctrl.onButtonEvent(ruido::ButtonId::GloRight, false);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, 4);  // BAR -> RUN
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob2, 16); // OMNI -> CH 4
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false);
     RTEST_CHECK(ctrl.hud().config.midiTransport == ruido::MidiTransportMode::RunStop);
     RTEST_CHECK(ctrl.hud().config.midiChannel == 4u);
     RTEST_CHECK(!ctrl.acceptsMidiChannel(0x90u)); // CH 1 rejected
@@ -4987,10 +4999,14 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -4); // MEDIUM -> LIGHT
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);     // Row 2: MuteMode
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, -4); // LATCHING -> MOMENTARY
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 12);    // Row 5: MidiTransport
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 8);  // OFF -> RunStop (+2 detents)
-    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);     // Row 6: MidiChannel
-    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 28); // -> CH 7
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Seq, false);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4); // 4-CH GATE (enables KNOB 1 DECAY)
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob1, 20); // Raise LPG decay from default 57
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob2, 28); // -> CH 7
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, 8);  // OFF -> RunStop (+2 detents)
+    const uint8_t savedDecayCc = ctrl.hud().config.midiLpgDecayCc72;
+    RTEST_CHECK(savedDecayCc > ruido::kDefaultMidiLpgDecayCc72);
     RTEST_CHECK(ctrl.consumeSettingsDirty());
     const ruido::DeviceSettingsBlob savedSettings = ctrl.exportSettings();
 
@@ -5010,6 +5026,7 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
     RTEST_CHECK(bootCtrl.hud().config.muteMode == ruido::KeySwitchMode::Momentary);
     RTEST_CHECK(bootCtrl.hud().config.midiTransport == ruido::MidiTransportMode::RunStop);
     RTEST_CHECK(bootCtrl.hud().config.midiChannel == 7u);
+    RTEST_CHECK(bootCtrl.hud().config.midiLpgDecayCc72 == savedDecayCc);
     RTEST_CHECK(bootCtrl.hud().config.pressureTouch == ruido::PressureTouch::Light);
     {
         // Legacy v1 blobs (byte 13 == 0, written before Key Pressure existed) decode as MEDIUM.
@@ -5433,22 +5450,18 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
         hwCtrl.onButtonEvent(ruido::ButtonId::Home, false);
         // Set MIDI Notes In helper via GLOBAL CONFIG row 7
         auto setMidiModeAndChannel = [&](uint8_t modeIdx, uint8_t chIdx) {
-            hwCtrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-            hwCtrl.onButtonEvent(ruido::ButtonId::GloRight, false);
-            hwCtrl.onEncoderDelta(ruido::EncoderId::Select, -40); // Row 0
-            hwCtrl.onEncoderDelta(ruido::EncoderId::Select, 24);  // Row 6: MIDI Channel In
-            hwCtrl.onEncoderDelta(ruido::EncoderId::Algorithm, -80);
-            if (chIdx > 0u) {
-                hwCtrl.onEncoderDelta(ruido::EncoderId::Algorithm, static_cast<int32_t>(chIdx) * 4);
-            }
-            hwCtrl.onEncoderDelta(ruido::EncoderId::Select, 4); // Row 7: MIDI Notes In
-            hwCtrl.onEncoderDelta(ruido::EncoderId::Algorithm, -40);
+            hwCtrl.onButtonEvent(ruido::ButtonId::Seq, true);
+            hwCtrl.onButtonEvent(ruido::ButtonId::Seq, false);
+            hwCtrl.onEncoderDelta(ruido::EncoderId::Select, -40);
             if (modeIdx > 0u) {
-                hwCtrl.onEncoderDelta(ruido::EncoderId::Algorithm,
-                                      static_cast<int32_t>(modeIdx) * 4);
+                hwCtrl.onEncoderDelta(ruido::EncoderId::Select, static_cast<int32_t>(modeIdx) * 4);
             }
-            hwCtrl.onButtonEvent(ruido::ButtonId::GloRight, true);
-            hwCtrl.onButtonEvent(ruido::ButtonId::GloRight, false);
+            hwCtrl.onEncoderDelta(ruido::EncoderId::Knob2, -80);
+            if (chIdx > 0u) {
+                hwCtrl.onEncoderDelta(ruido::EncoderId::Knob2, static_cast<int32_t>(chIdx) * 4);
+            }
+            hwCtrl.onButtonEvent(ruido::ButtonId::Seq, true);
+            hwCtrl.onButtonEvent(ruido::ButtonId::Seq, false);
         };
 
         // 1. OFF mode ignores channel messages completely

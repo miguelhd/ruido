@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.9.0 (`FM-1_312`) — 2026-12-07
+
+Play Ruido from external MIDI gear, monitor incoming notes live on the new `SEQ` screen, and enjoy tighter clock sync and smoother controls.
+
+- **Play Ruido over MIDI (TRS & USB-C):** Connect an external sequencer, keyboard, or DAW and choose from five MIDI modes on the `SEQ` page (`4-CH GATE`, `CHORD DRONE`, `CHORD GATE`, `POLY HOCKET`, `PING 1-4`) with balanced loudness across modes and MIDI CC control over tail (`CC 72`), filter darkening (`CC 74`), resonance (`CC 71`), and rail coupling (`CC 70`).
+- **New `SEQ` (`MIDI`) Screen:** Tap `SEQ` to see incoming notes across `OSC 1-4` on a beat-synced 4-track monitor with live note names, incoming BPM, and direct controls for `TAIL`, `CH`, `CLOCK`, and `RUN/STOP` (synced with `GLOBAL CONFIG`). When playing standalone with no MIDI connected, the `SEQ` LED stays off and out of the way.
+- **Tighter MIDI Clock Sync:** `RHYTHM LAB` and `TAP` now stay phase-locked to external MIDI clocks so beats stay tight with hardware sequencers.
+- **Exact LFO Rates:** Every LFO now lands cleanly on exact whole numbers (`1.0 Hz`, `2.0 Hz`, `10.0 Hz`, etc.) across `FINE`, `STANDARD`, and `COARSE` (thanks to @matreve for reporting #1).
+- **Smoother Mixing & Muting:** Turning a muted oscillator's `LEVEL` knob up now unmutes and fades it in smoothly from `0%`, and `Mute Mode` now defaults to `LATCHING`.
+
+User Guide: https://noisexrecords.com/ruido
+
+Questions, ideas, or feedback? Feel free to reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
+
 ## v0.8.2 (`FM-1_312`) — 2026-12-01
 
 Consistent `SELECT` encoder navigation on the `EDIT` page.

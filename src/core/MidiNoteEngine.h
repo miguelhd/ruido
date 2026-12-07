@@ -32,6 +32,12 @@ class MidiNoteEngine {
     // Write current non-destructive MIDI pitch, LPG gate/strike, and CC overlays into `state`.
     void apply(EngineControlState& state) const noexcept;
 
+    // Populate live per-oscillator MIDI note, velocity, gate & strike telemetry for the SEQ screen.
+    void fillHudNotes(const EngineControlState& state,
+                      std::array<int8_t, kNumOscillators>& outNotes,
+                      std::array<uint8_t, kNumOscillators>& outVel7, uint8_t& outHeldMask,
+                      std::array<uint8_t, kNumOscillators>& outStrikeSeq) const noexcept;
+
     bool isActive() const noexcept { return mode_ != MidiNoteMode::Off; }
     bool isGatedMode() const noexcept {
         return mode_ == MidiNoteMode::FourChGate || mode_ == MidiNoteMode::ChordGate ||
@@ -104,6 +110,7 @@ class MidiNoteEngine {
     uint16_t ageCounter_ = 0u;
     MidiNoteMode mode_ = MidiNoteMode::Off;
     uint8_t midiChannel_ = 0u;
+    uint8_t baseDecayCc72_ = kDefaultDecayCc72;
     uint8_t heldMask_ = 0u;
     uint8_t sustainedMask_ = 0u;
     uint8_t pedalMask_ = 0u;

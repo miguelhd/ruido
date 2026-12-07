@@ -266,6 +266,21 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             handleConfigEncoder(encoder, ticks, rate);
             return;
         }
+        if (hud_.seqPageOpen) {
+            const int32_t maxMode = static_cast<int32_t>(kNumMidiNoteModes) - 1;
+            const int32_t curMode = static_cast<int32_t>(hud_.config.midiNoteMode);
+            const int32_t nextMode =
+                stepClampedDetent(curMode, maxMode, ticks, rate, selectTickAccum_);
+            if (nextMode != curMode) {
+                hud_.config.midiNoteMode = static_cast<MidiNoteMode>(nextMode);
+                settingsDirty_ = true;
+                midiNotes_.syncConfig(hud_.config);
+                publishState();
+            }
+            hud_.knobBank = KnobBankMode::MidiSeq;
+            latchSwitchHud(HudMode::MidiSeq, ButtonId::Seq);
+            return;
+        }
         if (hud_.fxPageOpen || hud_.lfoPageOpen) {
             const bool isFx = hud_.fxPageOpen;
             uint8_t& focusRef = isFx ? hud_.fxVoiceFocus : hud_.lfoVoiceFocus;
@@ -275,6 +290,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
                 static_cast<int32_t>(focusRef), maxFocus, ticks, rate, selectTickAccum_));
             hud_.focusedVoice = isFx ? focusRef : lfoFocusVoice(focusRef);
             targetTickAccum_ = 0;
+            lfoRateTickAccum_ = 0;
             hud_.knobBank = isFx ? KnobBankMode::VoiceFilter : KnobBankMode::Lfo;
             latchSwitchHud(isFx ? HudMode::VoiceFilter : HudMode::VoiceLfo,
                            isFx ? ButtonId::Fx : ButtonId::Lfo);
@@ -362,6 +378,48 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         }
     }
 
+    if (hud_.seqPageOpen) {
+        if (!isMidiSeqActive(hud_)) {
+            return;
+        }
+        bool cfgChanged = false;
+        if (kIdx == 0u) {
+            if (!midiNotes_.isGatedMode()) {
+                return;
+            }
+            const float curNorm =
+                static_cast<float>(hud_.config.midiLpgDecayCc72 & 0x7Fu) * (1.0f / 127.0f);
+            const float nextNorm = adjustLinear01(curNorm, ticks, rate, 0.0f, 1.0f);
+            const auto nextCc =
+                static_cast<uint8_t>(clampf(nextNorm * 127.0f + 0.5f, 0.0f, 127.0f));
+            cfgChanged = (hud_.config.midiLpgDecayCc72 != nextCc);
+            hud_.config.midiLpgDecayCc72 = nextCc;
+        } else if (kIdx == 1u) {
+            const int32_t cur = static_cast<int32_t>(hud_.config.midiChannel);
+            const int32_t next = stepClampedDetent(cur, 16, ticks, rate, seqKnobTickAccum_[1]);
+            cfgChanged = (next != cur);
+            hud_.config.midiChannel = static_cast<uint8_t>(next);
+        } else if (kIdx == 2u) {
+            const int32_t cur = (hud_.config.clockSync == ClockSyncMode::Auto) ? 1 : 0;
+            const int32_t next = stepClampedDetent(cur, 1, ticks, rate, seqKnobTickAccum_[2]);
+            cfgChanged = (next != cur);
+            hud_.config.clockSync = (next > 0) ? ClockSyncMode::Auto : ClockSyncMode::Internal;
+        } else {
+            const int32_t cur = static_cast<int32_t>(hud_.config.midiTransport);
+            const int32_t next = stepClampedDetent(cur, 2, ticks, rate, seqKnobTickAccum_[3]);
+            cfgChanged = (next != cur);
+            hud_.config.midiTransport = static_cast<MidiTransportMode>(next);
+        }
+        if (cfgChanged) {
+            settingsDirty_ = true;
+            midiNotes_.syncConfig(hud_.config);
+            (void)syncClockState();
+            publishState();
+        }
+        latchKnobEdit(KnobBankMode::MidiSeq, HudMode::MidiSeq, kIdx, hud_.focusedVoice);
+        return;
+    }
+
     bool reevalKeyboard = false;
     if (hud_.fxPageOpen) {
         const size_t vIdx = static_cast<size_t>(hud_.fxVoiceFocus & 3u);
@@ -372,7 +430,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         const uint8_t slotFocus = static_cast<uint8_t>(hud_.lfoVoiceFocus & 7u);
         const size_t vIdx = lfoFocusVoice(slotFocus);
         applyVoiceLfoKnobDelta(state_.voices[vIdx], lfoFocusSub(slotFocus), kIdx, ticks, rate,
-                               targetTickAccum_);
+                               targetTickAccum_, lfoRateTickAccum_);
         latchKnobEdit(KnobBankMode::Lfo, HudMode::VoiceLfo, kIdx, static_cast<uint8_t>(vIdx));
     } else if (hud_.panPageOpen) {
         if (state_.global.monoCollapse) {

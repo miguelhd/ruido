@@ -23,6 +23,7 @@ void ScopeHudRenderer::reset() noexcept {
     ampGraph_.reset();
     globalViews_.reset();
     keybedView_.reset();
+    midiSeqView_.reset();
     sceneView_.reset();
 
     frameControl_ = EngineControlState::makeDefault();
@@ -80,12 +81,14 @@ uint32_t ScopeHudRenderer::computeFrameBgKeepQ8() const noexcept {
     float cfgBackdrop01 = 0.0f;
     float shiftBackdrop01 = 0.0f;
     float homeDim01 = 0.0f;
+    float seqBackdrop01 = 0.0f;
     (void)resolveSubViewAlpha(globalViews_.configPhase(), hudAlpha01, cfgBackdrop01);
     (void)resolveSubViewAlpha(keybedView_.shiftPhase(), hudAlpha01, shiftBackdrop01);
     (void)resolveSubViewAlpha(ampGraph_.translucentPhase(), hudAlpha01, homeDim01);
+    (void)resolveSubViewAlpha(midiSeqView_.phase(), hudAlpha01, seqBackdrop01);
     const float keep01 = (1.0f - kFilterBgDimDepth * bgDim01) * (1.0f - cfgBackdrop01) *
-                         (1.0f - shiftBackdrop01) * (1.0f - kHomeSubBgDimDepth * homeDim01) *
-                         scopeVis;
+                         (1.0f - shiftBackdrop01) * (1.0f - seqBackdrop01) *
+                         (1.0f - kHomeSubBgDimDepth * homeDim01) * scopeVis;
     return static_cast<uint32_t>(keep01 * 256.0f + 0.5f);
 }
 
@@ -216,7 +219,8 @@ void ScopeHudRenderer::prepareFrame(float dtSec, const EngineControlState& contr
         if (dtSec <= 0.0f || syntheticInstantHide ||
             (renderedOpacityLevel_ <= 0.002f && !graphs_.hasResidualPhase() &&
              !ampGraph_.hasResidualPhase() && !globalViews_.hasResidualPhase() &&
-             !keybedView_.hasResidualPhase() && !sceneView_.hasResidualPhase())) {
+             !keybedView_.hasResidualPhase() && !midiSeqView_.hasResidualPhase() &&
+             !sceneView_.hasResidualPhase())) {
             frameHud_ = hud;
             renderedOpacityLevel_ = 0.0f;
             fineOverlayPhase_ = 0.0f;
@@ -226,6 +230,7 @@ void ScopeHudRenderer::prepareFrame(float dtSec, const EngineControlState& contr
             ampGraph_.clearImmediate();
             globalViews_.clearImmediate();
             keybedView_.clearImmediate();
+            midiSeqView_.clearImmediate();
             sceneView_.clearImmediate();
             hudGaugesPrimed_ = false;
             updateTraceForFrame(dtSec, control, hud, coProcYield);
@@ -238,13 +243,15 @@ void ScopeHudRenderer::prepareFrame(float dtSec, const EngineControlState& contr
         globalViews_.update(dtClamped, control, hud, frameLfoOutput_, frameVoicePeak_,
                             frameVoiceDrift_, frameStutterGateMask_, traceEngine_, coProcYield);
         keybedView_.update(dtClamped, control, hud, frameVoicePeak_, frameStutterGateMask_);
+        midiSeqView_.update(dtClamped, control, hud, frameRhythmPhase_);
         sceneView_.update(dtClamped, hud);
         frameHud_.capsuleToast = hud.capsuleToast;
         frameHud_.capsuleAlphaQ8 = hud.capsuleAlphaQ8;
         frameHud_.opacity = smoothstep01(renderedOpacityLevel_);
         if (renderedOpacityLevel_ <= 0.001f && !graphs_.hasResidualPhase() &&
             !ampGraph_.hasResidualPhase() && !globalViews_.hasResidualPhase() &&
-            !keybedView_.hasResidualPhase() && !sceneView_.hasResidualPhase()) {
+            !keybedView_.hasResidualPhase() && !midiSeqView_.hasResidualPhase() &&
+            !sceneView_.hasResidualPhase()) {
             renderedOpacityLevel_ = 0.0f;
             fineOverlayPhase_ = 0.0f;
             coarseOverlayPhase_ = 0.0f;
@@ -266,15 +273,16 @@ void ScopeHudRenderer::prepareFrame(float dtSec, const EngineControlState& contr
 
     const bool nowKeyHeld = (hud.heldBlackMask != 0u) || (hud.heldWhiteMask != 0u);
     const bool prevKeyHeld = (prevRawHud_.heldBlackMask != 0u) || (prevRawHud_.heldWhiteMask != 0u);
-    const bool nowPinnedOrOpen =
-        hud.shiftHeld || hud.modifierHeld || nowKeyHeld || hud.freqPageOpen || hud.fxPageOpen ||
-        hud.panPageOpen || hud.lfoPageOpen || hud.editPageOpen || hud.configPageOpen ||
-        hud.selPageOpen || hud.saveArmed || (hud.scopeFrozen && hud.mode == HudMode::ScopeFreeze);
+    const bool nowPinnedOrOpen = hud.shiftHeld || hud.modifierHeld || nowKeyHeld ||
+                                 hud.freqPageOpen || hud.fxPageOpen || hud.panPageOpen ||
+                                 hud.lfoPageOpen || hud.editPageOpen || hud.configPageOpen ||
+                                 hud.selPageOpen || hud.seqPageOpen || hud.saveArmed ||
+                                 (hud.scopeFrozen && hud.mode == HudMode::ScopeFreeze);
     const bool prevWasPinnedOrOpen =
         prevRawHud_.shiftHeld || prevRawHud_.modifierHeld || prevKeyHeld ||
         prevRawHud_.freqPageOpen || prevRawHud_.fxPageOpen || prevRawHud_.panPageOpen ||
         prevRawHud_.lfoPageOpen || prevRawHud_.editPageOpen || prevRawHud_.configPageOpen ||
-        prevRawHud_.selPageOpen || prevRawHud_.saveArmed ||
+        prevRawHud_.selPageOpen || prevRawHud_.seqPageOpen || prevRawHud_.saveArmed ||
         (prevRawHud_.scopeFrozen && prevRawHud_.mode == HudMode::ScopeFreeze);
     const bool fadingSameMode = !nowPinnedOrOpen && !freqChanged && (hud.opacity > 0.001f) &&
                                 ((prevWasPinnedOrOpen && hud.mode == prevRawHud_.mode &&
@@ -383,16 +391,17 @@ void ScopeHudRenderer::prepareFrame(float dtSec, const EngineControlState& contr
                         frameStutterGateMask_, traceEngine_, coProcYield);
     keybedView_.update(dtClamped, control, hud, frameVoicePeak_, frameStutterGateMask_,
                        frameRhythmPhase_);
+    midiSeqView_.update(dtClamped, control, hud, frameRhythmPhase_);
     sceneView_.update(dtClamped, hud);
     ampGraph_.update(dtClamped, control, hud, frameLfoOutput_, frameVoiceDrift_,
                      frameStutterGateMask_);
     if (coProcYield != nullptr) {
         coProcYield();
     }
-    const bool extraCenterView = globalViews_.anyActiveTarget(hud) ||
-                                 HudAmpGraph::isLevelViewActive(hud) || keybedView_.isActive(hud) ||
-                                 keybedView_.isShiftActive(hud) || sceneView_.isSaveActive(hud) ||
-                                 sceneView_.isPresetSceneActive(hud);
+    const bool extraCenterView =
+        globalViews_.anyActiveTarget(hud) || HudAmpGraph::isLevelViewActive(hud) ||
+        keybedView_.isActive(hud) || keybedView_.isShiftActive(hud) || midiSeqView_.isActive(hud) ||
+        sceneView_.isSaveActive(hud) || sceneView_.isPresetSceneActive(hud);
     HudState graphsRawHud = hud;
     if (HudGlobalViews::isRailCouplingActive(hud)) {
         graphsRawHud.knobBank = KnobBankMode::None;
@@ -556,6 +565,7 @@ void ScopeHudRenderer::compositeHudStrip(uint16_t yStart, uint16_t stripHeight, 
     const uint8_t cfgAlpha8 = resolveSubViewAlpha(globalViews_.configPhase(), hudAlpha01, dummy01);
     const uint8_t keybedAlpha8 = resolveSubViewAlpha(keybedView_.phase(), hudAlpha01, dummy01);
     const uint8_t shiftAlpha8 = resolveSubViewAlpha(keybedView_.shiftPhase(), hudAlpha01, dummy01);
+    const uint8_t seqAlpha8 = resolveSubViewAlpha(midiSeqView_.phase(), hudAlpha01, dummy01);
     const uint8_t saveAlpha8 = resolveSubViewAlpha(sceneView_.savePhase(), hudAlpha01, dummy01);
     const uint8_t presetSceneAlpha8 =
         resolveSubViewAlpha(sceneView_.morphPhase(), hudAlpha01, dummy01);
@@ -632,6 +642,13 @@ void ScopeHudRenderer::compositeHudStrip(uint16_t yStart, uint16_t stripHeight, 
     if (shiftAlpha8 > 0u) {
         keybedView_.compositeShiftStrip(y0, y1, lumBuf, shiftAlpha8, frameControl_, frameHud_,
                                         coProcYield);
+        if (coProcYield != nullptr) {
+            coProcYield();
+        }
+    }
+    if (seqAlpha8 > 0u) {
+        midiSeqView_.compositeStrip(y0, y1, lumBuf, seqAlpha8, frameControl_, frameHud_,
+                                    coProcYield);
         if (coProcYield != nullptr) {
             coProcYield();
         }

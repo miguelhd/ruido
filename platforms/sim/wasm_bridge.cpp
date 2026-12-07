@@ -73,6 +73,7 @@ size_t strlen(const char* s) {
 #include "ui/HudGraphs.cpp"
 #include "ui/HudHeader.cpp"
 #include "ui/HudKeybedView.cpp"
+#include "ui/HudMidiSeqView.cpp"
 #include "ui/HudSceneView.cpp"
 #include "ui/ScopeHudRenderer.cpp"
 #include "ui/ScopeTraceEngine.cpp"

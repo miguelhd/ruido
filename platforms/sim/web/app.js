@@ -404,12 +404,13 @@ function bindKnobs() {
         e.preventDefault();
         const knobBank =
           uiWasm && uiPtrs ? Math.round(uiF32[uiPtrs.summary + WASM_SUMMARY.KNOB_BANK]) : 0;
-        // KnobBankMode: Lfo = 6, None (GlobalConfig / SEL / SAVE / Scene) = 8
+        // KnobBankMode: Lfo = 6, None (GlobalConfig / SEL / SAVE / Scene) = 8, MidiSeq = 9
         const isDiscrete =
           encId === 0 ||
           encId === 1 ||
           (encId === 2 && knobBank === 8) ||
-          (encId === 3 && knobBank === 6);
+          ((encId === 3 || encId === 5) && knobBank === 6) ||
+          (knobBank === 9 && encId >= 4 && encId <= 6);
 
         if (isDiscrete) {
           if (e.deltaMode === 1 || Math.abs(e.deltaY) >= 24) {

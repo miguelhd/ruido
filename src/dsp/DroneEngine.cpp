@@ -68,6 +68,9 @@ RUIDO_NOINLINE void DroneEngineCore::init(EngineSharedBuses& buses, float baseSa
     midiGatedMask_ = initState.midi.gatedVoiceMask;
     midiGateHeldMask_ = initState.midi.gateHeldMask;
     midiPingMask_ = initState.midi.pingVoiceMask;
+    midiVoiceGain_ = (initState.midi.voiceGainQ7 == 0u)
+                         ? 1.0f
+                         : static_cast<float>(initState.midi.voiceGainQ7) * (1.0f / 128.0f);
     for (size_t i = 0u; i < kNumOscillators; ++i) {
         VoiceSmoothers& sm = voiceSmoothers_[i];
         sm.logSmoothers.setTimeConstant(kPotPoleTauSec, baseSampleRate_);
@@ -143,6 +146,9 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
     midiGatedMask_ = state.midi.gatedVoiceMask;
     midiGateHeldMask_ = state.midi.gateHeldMask;
     midiPingMask_ = state.midi.pingVoiceMask;
+    midiVoiceGain_ = (state.midi.voiceGainQ7 == 0u)
+                         ? 1.0f
+                         : static_cast<float>(state.midi.voiceGainQ7) * (1.0f / 128.0f);
     for (size_t i = 0u; i < kNumOscillators; ++i) {
         const VoiceParams& vp = state.voices[i];
         VoiceSmoothers& sm = voiceSmoothers_[i];
@@ -177,7 +183,9 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
 
         bool snapFreshMidiPitch = false;
         if ((midiGatedMask_ & vBit) != 0u) {
-            const float velPeak = clampf(state.midi.voiceVelocity[i], 0.08f, 1.0f);
+            const float vNorm = clampf(state.midi.voiceVelocity[i], 0.0f, 1.0f);
+            const float velPeak =
+                clampf(0.24f + 0.76f * (1.0f - (1.0f - vNorm) * (1.0f - vNorm)), 0.24f, 1.0f);
             if (state.midi.voiceStrikeSeq[i] != lastMidiStrikeSeq_[i]) {
                 lastMidiStrikeSeq_[i] = state.midi.voiceStrikeSeq[i];
                 midiLpgPeak_[i] = velPeak;
@@ -469,7 +477,7 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
             }
             if ((midiGatedMask_ & vBit) != 0u && midiLpgMul < 0.999f && mod.lpCutoffHz > 120.0f) {
                 constexpr float kLpgFloorLog2 = cxLog2Pos(120.0f);
-                const float lpgCurve = midiLpgMul * (0.35f + 0.65f * midiLpgMul);
+                const float lpgCurve = midiLpgMul * (1.25f - 0.25f * midiLpgMul);
                 const float lpgSpanOct = fastLog2(mod.lpCutoffHz) - kLpgFloorLog2;
                 mod.lpCutoffHz = clampf(120.0f * fastExp2(lpgSpanOct * lpgCurve),
                                         kFilterCutoffMinHz, kFilterCutoffMaxHz);
@@ -505,8 +513,10 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
                     invOversampledRate_, chGain.preDrive);
             }
 
+            const float midiGain =
+                ((midiGatedMask_ & vBit) != 0u) ? (midiLpgMul * midiVoiceGain_) : 1.0f;
             const float ampGate =
-                chGain.postVca * mod.effectiveGate * kGainMul * stutMul * midiLpgMul;
+                chGain.postVca * mod.effectiveGate * kGainMul * stutMul * midiGain;
             vcaGates[i] = ampGate;
             const float voiceGain = ampGate * kVoiceSumScale;
             voiceScopeScale[i] = ampGate * runScale * 0.25f;

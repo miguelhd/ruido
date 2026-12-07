@@ -607,25 +607,24 @@ assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_CLOCK_SYNCED], 1.0);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MASTER_RUN], 1.0);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_CHANNEL_IN], 0.0); // Default OMNI (0)
 
-// GLOBAL CONFIG: verify MIDI TRANSPORT IN (OFF -> PHASE -> RUN/STOP) & MIDI CHANNEL IN (CH 3)
-ex.wasm_ui_button(7, 1); // ButtonId::GloRight -> open GLOBAL CONFIG
-ex.wasm_ui_button(7, 0);
-ex.wasm_ui_encoder(0, 20); // EncoderId::Select +5 detents -> Row 5: MIDI TRANSPORT IN
-ex.wasm_ui_encoder(2, 4);  // EncoderId::Algorithm +1 detent -> PHASE
-ex.wasm_ui_button(7, 1);
-ex.wasm_ui_button(7, 0);
+// Dedicated SEQ MIDI page (button 11): verify TRANS (KNOB 4), CH (KNOB 2), SELECT Note Mode & 4-track render
+ex.wasm_ui_button(11, 1); // ButtonId::Seq -> open MIDI page
+ex.wasm_ui_button(11, 0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.KNOB_BANK], 9.0); // KnobBankMode::MidiSeq (9)
+ex.wasm_ui_encoder(6, 4); // KNOB 4 (TRANS) +1 detent -> BAR (PhaseOnly)
+ex.wasm_ui_button(11, 1);
+ex.wasm_ui_button(11, 0);
 ex.wasm_ui_midi_realtime(0xFC, 6.5); // Stop in PHASE mode releases clock lock to 150 BPM, keeps audio running
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_CLOCK_SYNCED], 0.0);
 assert.ok(Math.abs(f32[summaryIdx + WASM_SUMMARY.EFFECTIVE_CLOCK_BPM] - 150.0) < 0.5);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MASTER_RUN], 1.0);
 
-ex.wasm_ui_button(7, 1);
-ex.wasm_ui_button(7, 0);
-ex.wasm_ui_encoder(2, 4);  // EncoderId::Algorithm +1 detent -> RUN/STOP (cursor stays on Row 5)
-ex.wasm_ui_encoder(0, 4);  // EncoderId::Select +1 detent -> Row 6: MIDI CHANNEL IN
-ex.wasm_ui_encoder(2, 12); // EncoderId::Algorithm +3 detents -> CH 3
-ex.wasm_ui_button(7, 1);   // Close GLOBAL CONFIG
-ex.wasm_ui_button(7, 0);
+ex.wasm_ui_button(11, 1);
+ex.wasm_ui_button(11, 0);
+ex.wasm_ui_encoder(6, 4);  // KNOB 4 (TRANS) +1 detent -> RUN (RunStop)
+ex.wasm_ui_encoder(4, 12); // KNOB 2 (CH) +3 detents -> CH 3
+ex.wasm_ui_button(11, 1);  // Close SEQ page
+ex.wasm_ui_button(11, 0);
 ex.wasm_ui_tick_and_render(0.05);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_CHANNEL_IN], 3.0);
 ex.wasm_ui_midi_realtime(0xFC, 7.0); // Stop in RUN/STOP mode mutes masterRun
@@ -634,23 +633,27 @@ assert.equal(f32[summaryIdx + WASM_SUMMARY.MASTER_RUN], 0.0);
 ex.wasm_ui_midi_realtime(0xFA, 7.1); // Start in RUN/STOP mode resumes masterRun
 ex.wasm_ui_tick_and_render(0.02);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MASTER_RUN], 1.0);
-// Restore OMNI & OFF and exercise Row 7 (`MIDI Notes In`) + `wasm_ui_midi_message`
-ex.wasm_ui_button(7, 1);
-ex.wasm_ui_button(7, 0);
-ex.wasm_ui_encoder(2, -12); // Row 6: MIDI CHANNEL IN -> OMNI
-ex.wasm_ui_encoder(0, 4);   // Row 7: MIDI NOTES IN
+// Open SEQ, restore OMNI, select POLY HOCKET (4) via SELECT, render 4-track monitor, then restore OFF
+ex.wasm_ui_button(11, 1);
+ex.wasm_ui_button(11, 0);
+ex.wasm_ui_encoder(4, -12); // KNOB 2 (CH) -> OMNI
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 0.0);
-ex.wasm_ui_encoder(2, 16);  // Select POLY HOCKET (4)
+ex.wasm_ui_encoder(0, 16);  // SELECT -> POLY HOCKET (4)
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 4.0);
 ex.wasm_ui_midi_message(0x90, 69, 100); // A4 Note On -> triggers voice 0 cleanly
 assert.equal(ex.wasm_ui_consume_dirty(), 1);
+ex.wasm_ui_tick_and_render(0.05);
+const seqRgba = u8.subarray(rgbaStart, rgbaStart + 240 * 240 * 4);
+for (let i = 0; i < seqRgba.length; i += 4) {
+  assert.equal(seqRgba[i], seqRgba[i + 1]);
+  assert.equal(seqRgba[i + 1], seqRgba[i + 2]);
+}
 ex.wasm_ui_midi_message(0x80, 69, 0);   // A4 Note Off
-ex.wasm_ui_encoder(2, -16); // Restore MIDI NOTES IN -> OFF
+ex.wasm_ui_encoder(0, -16); // Restore MIDI Note Mode -> OFF
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 0.0);
-ex.wasm_ui_encoder(0, -8);  // Row 5: MIDI TRANSPORT IN
-ex.wasm_ui_encoder(2, -8);  // RUN/STOP -> OFF
-ex.wasm_ui_button(7, 1);
-ex.wasm_ui_button(7, 0);
+ex.wasm_ui_encoder(6, -8);  // KNOB 4 (TRANS): RUN -> OFF
+ex.wasm_ui_button(11, 1);
+ex.wasm_ui_button(11, 0);
 ex.wasm_ui_tick_and_render(0.02);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_CHANNEL_IN], 0.0);
 

@@ -148,6 +148,7 @@ class DroneEngineCore {
     std::array<float, kNumOscillators> midiLpgEnv_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, kNumOscillators> midiLpgPeak_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, kNumOscillators> midiLpgDecaySec_{0.12f, 0.12f, 0.12f, 0.12f};
+    float midiVoiceGain_ = 1.0f;
     std::array<uint8_t, kNumOscillators> lastMidiStrikeSeq_{0u, 0u, 0u, 0u};
     uint8_t midiLpgAttackMask_ = 0u;
     uint8_t midiGatedMask_ = 0u;

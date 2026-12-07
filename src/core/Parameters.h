@@ -120,6 +120,8 @@ struct GlobalParams {
     float circuitCoupling = 0.25f;  // ALGORITHM knob: [0.0, 1.0] rail sag -> starved-rail sync
     float masterTrim = 0.85f;       // Software headroom trim before DAC / pedals
     float clockBpm = 120.0f;        // Master rhythm clock BPM (120 default, or 30..300 MIDI clock)
+    float midiClockPhase01 = 0.0f;  // [0.0, 1.0) 24-PPQN bar phase (96 ticks/bar) for Core 1 PLL
+    uint16_t midiClockTickSeq = 0u; // Incremented on each incoming 0xF8 clock tick in Auto mode
     uint8_t clockResetSeq = 0u;     // Incremented on MIDI 0xFA Start to snap bar phase to step 0
     bool monoCollapse = false;      // MONO vs POLY (true = MONO L==R)
     bool masterRun = false;         // PLAY/STOP button (clickless master kill/run; boots stopped)
@@ -195,7 +197,7 @@ struct MidiControlState {
     uint8_t gateHeldMask = 0u;   // Bit v = voice currently gated/sustained open by MIDI
     uint8_t gatedVoiceMask = 0u; // Bit v = voice running in gated/pinged LPG mode
     uint8_t pingVoiceMask = 0u;  // Bit v = one-shot trigger ping (auto-decays after peak)
-    uint8_t reserved = 0u;
+    uint8_t voiceGainQ7 = 128u;  // Per-voice LPG makeup gain (128 = 1.00x; 0 treated as 1.00x)
 };
 
 // Complete patch state + momentary SARADC finger-pressure & modular MIDI modulation (Core 0 -> 1).

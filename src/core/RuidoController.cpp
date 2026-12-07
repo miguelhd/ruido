@@ -40,7 +40,8 @@ void RuidoController::reset() noexcept {
     latchedHudMode_ = HudMode::None;
     latchedButton_ = ButtonId::Count;
     capsuleTimerTenthsMs_ = 0u;
-    selectTickAccum_ = targetTickAccum_ = configTickAccum_ = 0;
+    midiSilenceSec_ = 0.0f;
+    selectTickAccum_ = targetTickAccum_ = lfoRateTickAccum_ = configTickAccum_ = 0;
     shiftBlinkPhaseQ8_ = 64u;
     knobFocusMask_ = 0u;
     knobTurnHoldQ8_.fill(0u);
@@ -54,6 +55,8 @@ void RuidoController::reset() noexcept {
 
 void RuidoController::publishState() noexcept {
     midiNotes_.apply(state_);
+    midiNotes_.fillHudNotes(state_, hud_.midiVoiceNote, hud_.midiVoiceVel7, hud_.midiVoiceHeldMask,
+                            hud_.midiVoiceStrikeSeq);
     stateDirty_ = true;
     if (controlBus_ != nullptr) {
         controlBus_->publish(state_);
@@ -64,12 +67,16 @@ bool RuidoController::syncClockState() noexcept {
     const float nextBpm = midiClock_.bpm(hud_.config.clockSync);
     const bool nextSync = midiClock_.isExternalSynced(hud_.config.clockSync);
     const uint8_t nextSeq = midiClock_.resetSeq();
+    const float nextPhase = midiClock_.clockPhase01();
+    const uint16_t nextTickSeq = midiClock_.clockTickSeq();
     hud_.effectiveClockBpm = nextBpm;
     hud_.midiClockSynced = nextSync;
     if (absf(state_.global.clockBpm - nextBpm) > 1.0e-4f ||
-        state_.global.clockResetSeq != nextSeq) {
+        state_.global.clockResetSeq != nextSeq || state_.global.midiClockTickSeq != nextTickSeq) {
         state_.global.clockBpm = nextBpm;
         state_.global.clockResetSeq = nextSeq;
+        state_.global.midiClockPhase01 = nextPhase;
+        state_.global.midiClockTickSeq = nextTickSeq;
         return true;
     }
     return false;
@@ -471,11 +478,18 @@ void RuidoController::onWhiteKeyPressure(uint8_t whiteKeyIndex, float pressure) 
 }
 
 void RuidoController::onMidiRealtime(uint8_t statusByte, float msgTimestampSec) noexcept {
+    if (statusByte == 0xF8u || statusByte == 0xFAu || statusByte == 0xFBu || statusByte == 0xFCu) {
+        hud_.midiActivitySeen = true;
+        midiSilenceSec_ = 0.0f;
+    }
     if ((statusByte == 0xFAu || statusByte == 0xFBu || statusByte == 0xFCu) &&
         hud_.config.midiTransport == MidiTransportMode::Off) {
         return;
     }
     (void)midiClock_.onMidiRealtime(statusByte, hud_.config.clockSync, msgTimestampSec);
+    if (statusByte == 0xFAu || (statusByte == 0xF8u && midiClock_.clockPhase01() < 0.005f)) {
+        hud_.midiPulseQ8 = 255u;
+    }
     bool dirty = syncClockState();
     if (hud_.config.clockSync == ClockSyncMode::Auto &&
         hud_.config.midiTransport == MidiTransportMode::RunStop) {
@@ -495,6 +509,11 @@ void RuidoController::onMidiRealtime(uint8_t statusByte, float msgTimestampSec) 
 }
 
 void RuidoController::onMidiMessage(uint8_t statusByte, uint8_t data1, uint8_t data2) noexcept {
+    if (statusByte >= 0x80u && statusByte < 0xF0u) {
+        hud_.midiActivitySeen = true;
+        midiSilenceSec_ = 0.0f;
+        hud_.midiPulseQ8 = 255u;
+    }
     if (midiNotes_.onMidiMessage(statusByte, data1, data2)) {
         publishState();
     }
@@ -510,10 +529,27 @@ void RuidoController::tick(float dtSec, const EngineTelemetry& telemetry,
         for (uint8_t& holdQ8 : knobTurnHoldQ8_) {
             holdQ8 = (holdQ8 > decQ8) ? static_cast<uint8_t>(holdQ8 - decQ8) : 0u;
         }
+        constexpr float kMidiPulseDecaySec = 0.160f;
+        const uint32_t mDec = static_cast<uint32_t>(
+            clampf(dt * (1.0f / kMidiPulseDecaySec), 0.0f, 1.0f) * 255.0f + 0.99f);
+        hud_.midiPulseQ8 =
+            (hud_.midiPulseQ8 > mDec) ? static_cast<uint8_t>(hud_.midiPulseQ8 - mDec) : 0u;
     }
     (void)midiClock_.step(dt, hud_.config.clockSync);
     if (syncClockState()) {
         publishState();
+    }
+    if (hud_.midiActivitySeen) {
+        if (!hud_.midiClockSynced && hud_.midiVoiceHeldMask == 0u) {
+            constexpr float kMidiSilenceTimeoutSec = 8.0f;
+            midiSilenceSec_ += dt;
+            if (midiSilenceSec_ >= kMidiSilenceTimeoutSec) {
+                hud_.midiActivitySeen = false;
+                midiSilenceSec_ = 0.0f;
+            }
+        } else {
+            midiSilenceSec_ = 0.0f;
+        }
     }
     const std::array<bool, kNumSnapshots> snapHeld = keyboard_.snapKeysHeld();
     const std::array<float, kNumSnapshots> snapPress = keyboard_.snapKeysPressure();

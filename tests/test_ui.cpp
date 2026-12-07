@@ -318,7 +318,7 @@ void testAllControlsDisplayOnScreen() {
         const uint8_t prevSeq = ctrl.hud().phantomPinSeq;
         ctrl.onButtonEvent(button, true);
         const bool isPhantom = (button == ruido::ButtonId::Env || button == ruido::ButtonId::Arp ||
-                                button == ruido::ButtonId::Seq || button == ruido::ButtonId::Rec);
+                                button == ruido::ButtonId::Rec);
         const bool isRateMod =
             (button == ruido::ButtonId::OctMinus || button == ruido::ButtonId::OctPlus);
         if (isPhantom) {
@@ -1912,6 +1912,45 @@ void testPerVoiceLfoPageAndHudGraph() {
     ctrl.onEncoderDelta(ruido::EncoderId::Knob1, -4); // -> LfoARate(8)
     ctrl.onEncoderDelta(ruido::EncoderId::Knob3, 80); // Faster rate on 2B
     ctrl.onEncoderDelta(ruido::EncoderId::Knob4, 60); // Active depth on 2B
+
+    // 3b. Every LFO slot (A1..A4, B1..B4) hits exact integer Hz (e.g. 1.000 Hz, 2.000 Hz)
+    //     regardless of arbitrary initial preset rate, and steps reversibly across boundaries!
+    {
+        ruido::RuidoController rateCtrl;
+        rateCtrl.onButtonEvent(ruido::ButtonId::Lfo, true);
+        rateCtrl.onButtonEvent(ruido::ButtonId::Lfo, false);
+        for (uint8_t slot = 0u; slot < 8u; ++slot) {
+            if (slot > 0u) {
+                rateCtrl.onEncoderDelta(ruido::EncoderId::Select, 4);
+            }
+            const size_t v = ruido::lfoFocusVoice(slot);
+            const size_t s = ruido::lfoFocusSub(slot);
+            float cur = ruido::lfoSlotRateHz(rateCtrl.state().voices[v], s);
+            bool hitOneHz = false;
+            const int32_t dir = (cur < 1.0f) ? 4 : -4;
+            for (int step = 0; step < 30; ++step) {
+                rateCtrl.onEncoderDelta(ruido::EncoderId::Knob3, dir);
+                cur = ruido::lfoSlotRateHz(rateCtrl.state().voices[v], s);
+                if (near(cur, 1.0f, 1.0e-5f)) {
+                    hitOneHz = true;
+                    break;
+                }
+            }
+            CHECK(hitOneHz);
+            // Step from exact 1.0 Hz up to exact 2.0 Hz (10 detents of 0.1 Hz), then across
+            // boundary 2.0 -> 2.2 -> 2.0 -> 1.9 -> 2.0 reversibly
+            rateCtrl.onEncoderDelta(ruido::EncoderId::Knob3, 40);
+            CHECK(near(ruido::lfoSlotRateHz(rateCtrl.state().voices[v], s), 2.0f, 1.0e-5f));
+            rateCtrl.onEncoderDelta(ruido::EncoderId::Knob3, 4);
+            CHECK(near(ruido::lfoSlotRateHz(rateCtrl.state().voices[v], s), 2.2f, 1.0e-5f));
+            rateCtrl.onEncoderDelta(ruido::EncoderId::Knob3, -4);
+            CHECK(near(ruido::lfoSlotRateHz(rateCtrl.state().voices[v], s), 2.0f, 1.0e-5f));
+            rateCtrl.onEncoderDelta(ruido::EncoderId::Knob3, -4);
+            CHECK(near(ruido::lfoSlotRateHz(rateCtrl.state().voices[v], s), 1.9f, 1.0e-5f));
+            rateCtrl.onEncoderDelta(ruido::EncoderId::Knob3, 4);
+            CHECK(near(ruido::lfoSlotRateHz(rateCtrl.state().voices[v], s), 2.0f, 1.0e-5f));
+        }
+    }
 
     // 4. Momentary Keybed punch-in overrides LFO Page temporarily and returns cleanly on release!
     ctrl.onEncoderDelta(ruido::EncoderId::Select, -32); // Focus OSC 1A (0)

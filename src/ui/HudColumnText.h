@@ -86,7 +86,7 @@ constexpr bool isColumnSpotlightMode(const HudState& hud) noexcept {
            hud.mode == HudMode::VoiceDrift || hud.mode == HudMode::VoiceFilter ||
            hud.mode == HudMode::Amplitude || hud.mode == HudMode::Panning ||
            hud.mode == HudMode::VoiceGate || hud.mode == HudMode::VoicePressure ||
-           hud.mode == HudMode::VoiceLfo ||
+           hud.mode == HudMode::VoiceLfo || hud.mode == HudMode::MidiSeq ||
            (hud.mode == HudMode::KeyboardPlay && isPerOscKnobBank(hud.knobBank));
 }
 
@@ -349,6 +349,40 @@ inline void formatColumnRoleAndValue(const EngineControlState& control, const Hu
             appendStr(roleLbl, 0u, roleCap, "DEPTH");
             const float liveDepth = (sub == 0u) ? computeLiveLfoADepth(vp, lfoBRaw) : vp.lfoBDepth;
             formatPercent(valStr, valCap, liveDepth);
+        }
+        break;
+    }
+    case KnobBankMode::MidiSeq: {
+        const MidiNoteMode nm = hud.config.midiNoteMode;
+        const bool lpgActive = (nm == MidiNoteMode::FourChGate || nm == MidiNoteMode::ChordGate ||
+                                nm == MidiNoteMode::PolyHocket || nm == MidiNoteMode::PingVoices);
+        if (k == 0u) {
+            appendStr(roleLbl, 0u, roleCap, "TAIL");
+            if (!lpgActive) {
+                outGlobal.disabled = true;
+                appendStr(valStr, 0u, valCap, "OPEN");
+            } else {
+                formatDecayMs(valStr, valCap, midiLpgDecayCc72ToSec(hud.config.midiLpgDecayCc72));
+            }
+        } else if (k == 1u) {
+            appendStr(roleLbl, 0u, roleCap, "CH");
+            const uint8_t ch = (hud.config.midiChannel <= 16u) ? hud.config.midiChannel : 0u;
+            if (nm == MidiNoteMode::FourChGate) {
+                const uint32_t baseCh = (ch == 0u) ? 1u : static_cast<uint32_t>(ch);
+                const uint32_t endCh = ((baseCh + 2u) % 16u) + 1u;
+                size_t p = appendUInt(valStr, 0u, valCap, baseCh);
+                p = appendStr(valStr, p, valCap, "-");
+                appendUInt(valStr, p, valCap, endCh);
+            } else {
+                appendStr(valStr, 0u, valCap, kMidiChannelLabels[ch]);
+            }
+        } else if (k == 2u) {
+            appendStr(roleLbl, 0u, roleCap, "CLOCK");
+            appendStr(valStr, 0u, valCap,
+                      (hud.config.clockSync == ClockSyncMode::Internal) ? "OFF" : "AUTO");
+        } else {
+            appendStr(roleLbl, 0u, roleCap, "RUN/STOP");
+            appendStr(valStr, 0u, valCap, midiTransportShortLabel(hud.config.midiTransport));
         }
         break;
     }

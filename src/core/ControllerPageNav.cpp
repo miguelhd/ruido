@@ -10,6 +10,7 @@ KnobBankMode RuidoController::baseKnobBank() const noexcept {
            : hud_.panPageOpen                                          ? KnobBankMode::Panning
            : hud_.editPageOpen                                         ? KnobBankMode::Amplitude
            : hud_.lfoPageOpen                                          ? KnobBankMode::Lfo
+           : hud_.seqPageOpen                                          ? KnobBankMode::MidiSeq
            : hud_.freqPageOpen ? knobBankForHomeTarget(hud_.homeTarget)
                                : KnobBankMode::Frequency;
 }
@@ -74,6 +75,8 @@ void RuidoController::closeAllPages() noexcept {
     hud_.homeTarget = HomeTarget::Frequency;
     hud_.freqPageOpen = hud_.fxPageOpen = hud_.panPageOpen = false;
     hud_.lfoPageOpen = hud_.editPageOpen = hud_.configPageOpen = hud_.selPageOpen = false;
+    hud_.seqPageOpen = false;
+    seqKnobTickAccum_.fill(0);
 }
 
 void RuidoController::clearKnobFocus() noexcept {
@@ -111,7 +114,7 @@ void RuidoController::syncFocusedColumnMask() noexcept {
 }
 
 void RuidoController::resetPageNav() noexcept {
-    selectTickAccum_ = targetTickAccum_ = configTickAccum_ = 0;
+    selectTickAccum_ = targetTickAccum_ = lfoRateTickAccum_ = configTickAccum_ = 0;
     closeAllPages();
     hud_.saveArmed = false;
     if (!hud_.rateHoldActive || (hud_.capsuleToast != CapsuleToastKind::Fine &&
@@ -467,7 +470,27 @@ void RuidoController::onButtonEvent(ButtonId button, bool pressed) noexcept {
         return;
     }
 
-    // Unconnected switches (ENV, ARP, SEQ, REC): leave open pages, armed SAVE, HUD mode, and audio
+    if (button == ButtonId::Seq) {
+        const bool wasOpen = hud_.seqPageOpen;
+        resetPageNav();
+        if (wasOpen) {
+            setLatchedPage(HudMode::None, ButtonId::Count);
+            if (keys_.isAnyMomentaryHudHoldActive(hud_.scopeFrozen)) {
+                syncModifierHud();
+            } else if (env_.beginFadeOut()) {
+                hud_.mode = HudMode::None;
+                hud_.knobBank = KnobBankMode::Frequency;
+                hud_.opacity = 0.0f;
+            }
+            return;
+        }
+        hud_.seqPageOpen = true;
+        hud_.knobBank = KnobBankMode::MidiSeq;
+        latchSwitchHud(HudMode::MidiSeq, ButtonId::Seq);
+        return;
+    }
+
+    // Unconnected switches (ENV, ARP, REC): leave open pages, armed SAVE, HUD mode, and audio
     // 100% undisturbed while firing a tactile capacitive CRT beam ripple + local LED glint.
     triggerUnassignedFeedback(phantomPinSlot(button));
 }

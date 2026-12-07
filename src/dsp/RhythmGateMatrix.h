@@ -25,6 +25,7 @@ struct RhythmClockState {
     OnePoleSmootherBank<8> macroSmoothers{};
     OnePoleSmoother swingPanSmoother{};
     uint8_t lastResetSeq = 0u;
+    uint16_t lastMidiClockTickSeq = 0u;
 
     void init(float sampleRate, float slewSec) noexcept {
         barPhaseU32 = 0u;
@@ -33,6 +34,7 @@ struct RhythmClockState {
         voiceMode = {0u, 0u, 0u, 0u};
         voiceParam = {0u, 0u, 0u, 0u};
         lastResetSeq = 0u;
+        lastMidiClockTickSeq = 0u;
         macroSmoothers.setTimeConstant(slewSec, sampleRate);
         for (size_t k = 0u; k < 8u; ++k) {
             macroSmoothers.snapChannel(k, 0.0f);
@@ -45,6 +47,17 @@ struct RhythmClockState {
         if (state.global.clockResetSeq != lastResetSeq) {
             lastResetSeq = state.global.clockResetSeq;
             barPhaseU32 = 0u;
+        }
+        if (state.global.midiClockTickSeq != lastMidiClockTickSeq) {
+            lastMidiClockTickSeq = state.global.midiClockTickSeq;
+            const uint32_t targetU32 = static_cast<uint32_t>(
+                clampf(state.global.midiClockPhase01, 0.0f, 0.999999f) * 4294967296.0f);
+            const int32_t errS32 = static_cast<int32_t>(targetU32 - barPhaseU32);
+            if (snapImmediate || errS32 > 0x20000000 || errS32 < -0x20000000) {
+                barPhaseU32 = targetU32;
+            } else {
+                barPhaseU32 += static_cast<uint32_t>(errS32 >> 2);
+            }
         }
         voiceMode = state.keyMod.rhythmMode;
         voiceParam = state.keyMod.rhythmParam;

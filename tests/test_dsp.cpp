@@ -3624,7 +3624,53 @@ void testModularMidiLpgAndPitchOverlayDsp() {
     EXPECT_TRUE(releasedRms < 1.0e-4, "Released MIDI gate should settle to silence (rms=%.6f)",
                 releasedRms);
 
-    // 4. CC 74 LPF drop darkens high harmonics while CC 70/71 remain finite & stable
+    // 4. Loudness parity at fixed SQ-1 velocity (64/127 ~= 0.504): CHORD DRONE vs CHORD GATE vs
+    //    4-CH GATE (2 voices) vs POLY HOCKET (1 voice) vs PING 1-4 (1 voice strike)
+    auto measureModeRms = [&](uint8_t gatedMask, uint8_t heldMask, uint8_t pingMask, uint8_t gainQ7,
+                              uint8_t strikeMask, int settleBlocks, int measBlocks) {
+        ruido::EngineControlState mSt = makeRunningDefaultState();
+        mSt.midi.gatedVoiceMask = gatedMask;
+        mSt.midi.gateHeldMask = heldMask;
+        mSt.midi.pingVoiceMask = pingMask;
+        mSt.midi.voiceGainQ7 = gainQ7;
+        mSt.midi.voiceFreqHz = {130.81f, 196.00f, 261.63f, 392.00f};
+        mSt.midi.voiceVelocity = {0.504f, 0.504f, 0.504f, 0.504f};
+        mSt.midi.voiceDecaySec = {0.12f, 0.12f, 0.12f, 0.12f};
+        static uint8_t seq = 10u;
+        ++seq;
+        for (size_t v = 0u; v < ruido::kNumOscillators; ++v) {
+            mSt.midi.voiceStrikeSeq[v] = ((strikeMask & (1u << v)) != 0u) ? seq : 0u;
+        }
+        engine.reset();
+        engine.setAnalogCharacterEnabled(false, true);
+        engine.controlBus().publish(mSt);
+        if (gatedMask == 0u) {
+            engine.snapParametersToLatest();
+        }
+        if (settleBlocks > 0) {
+            (void)runRms(settleBlocks);
+        }
+        return runRms(measBlocks);
+    };
+    const double rmsChordDrone = measureModeRms(0x00u, 0x00u, 0x00u, 128u, 0x00u, 16, 40);
+    const double rmsChordGate = measureModeRms(0x0Fu, 0x0Fu, 0x00u, 128u, 0x0Fu, 8, 40);
+    const double rmsFourCh2v = measureModeRms(0x0Fu, 0x03u, 0x00u, 192u, 0x03u, 8, 40);
+    const double rmsHocket1v = measureModeRms(0x0Fu, 0x01u, 0x00u, 205u, 0x01u, 8, 40);
+    const double rmsPing1v = measureModeRms(0x0Fu, 0x00u, 0x0Fu, 230u, 0x01u, 2, 16);
+    EXPECT_TRUE(rmsChordGate > rmsChordDrone * 0.65 && rmsChordGate < rmsChordDrone * 1.15,
+                "CHORD GATE RMS diverged from CHORD DRONE (gate=%.4f vs drone=%.4f)", rmsChordGate,
+                rmsChordDrone);
+    EXPECT_TRUE(rmsFourCh2v > rmsChordDrone * 0.65 && rmsFourCh2v < rmsChordDrone * 1.25,
+                "4-CH GATE (2v) RMS diverged from CHORD DRONE (4ch=%.4f vs drone=%.4f)",
+                rmsFourCh2v, rmsChordDrone);
+    EXPECT_TRUE(rmsHocket1v > rmsChordDrone * 0.50 && rmsHocket1v < rmsChordDrone * 1.15,
+                "POLY HOCKET (1v) RMS diverged from CHORD DRONE (hocket=%.4f vs drone=%.4f)",
+                rmsHocket1v, rmsChordDrone);
+    EXPECT_TRUE(rmsPing1v > rmsChordDrone * 0.45 && rmsPing1v < rmsChordDrone * 1.15,
+                "PING 1-4 (1v) strike RMS diverged from CHORD DRONE (ping=%.4f vs drone=%.4f)",
+                rmsPing1v, rmsChordDrone);
+
+    // 5. CC 74 LPF drop darkens high harmonics while CC 70/71 remain finite & stable
     st.midi.gatedVoiceMask = 0x00u; // Continuous CHORD DRONE overlay
     st.midi.voiceFreqHz = {130.81f, 196.00f, 261.63f, 392.00f};
     st.midi.ccLowPassDrop = 0.85f;
@@ -3635,8 +3681,57 @@ void testModularMidiLpgAndPitchOverlayDsp() {
     EXPECT_TRUE(ccDroneRms > 0.01 && ccDroneRms < 1.2,
                 "MIDI CHORD DRONE + CC overlays out of bounds (rms=%.5f)", ccDroneRms);
 
-    std::printf("  LPG silent=%.2e, pingPeak=%.4f, shortTail=%.4f, longTail=%.4f, held=%.4f OK\n",
-                silentRms, shortPeakRms, shortTailRms, longTailRms, heldRms);
+    // 6. 24-PPQN MIDI Clock Phase-Lock PLL: starting 180 deg out of phase pulls smoothly into lock
+    {
+        ruido::EngineControlState pllSt = makeRunningDefaultState();
+        pllSt.global.clockBpm = 120.0f;
+        engine.reset();
+        engine.controlBus().publish(pllSt);
+        engine.snapParametersToLatest();
+        // Run ~1.0 s (~690 blocks) so internal phase is ~0.50 while external MIDI starts at 0.00
+        (void)runRms(690);
+        const float preErr = std::fabs(engine.telemetry().rhythmPhase.load() - 0.0f);
+        EXPECT_TRUE(preErr > 0.30f && preErr < 0.70f,
+                    "PLL test setup expected ~0.50 bar offset (got %.3f)",
+                    static_cast<double>(preErr));
+
+        // Feed 96 MIDI clock ticks (1 full bar @ 120 BPM = 2.0 s -> 1 tick every ~14.375 blocks)
+        double blockAccum = 0.0;
+        const double blocksPerTick = (static_cast<double>(ruido::kBaseSampleRate) /
+                                      static_cast<double>(ruido::kBlockFrames)) *
+                                     (60.0 / (120.0 * 24.0));
+        uint8_t tickSeq = 0u;
+        float extPhase = 0.0f;
+        for (int t = 0; t < 96; ++t) {
+            extPhase = static_cast<float>(t % 96) * (1.0f / 96.0f);
+            ++tickSeq;
+            pllSt.global.midiClockPhase01 = extPhase;
+            pllSt.global.midiClockTickSeq = tickSeq;
+            engine.controlBus().publish(pllSt);
+            blockAccum += blocksPerTick;
+            const int nBlocks = static_cast<int>(blockAccum);
+            blockAccum -= static_cast<double>(nBlocks);
+            (void)runRms(nBlocks);
+        }
+        const float finalPhase = engine.telemetry().rhythmPhase.load();
+        float wrapDiff = finalPhase - extPhase;
+        if (wrapDiff > 0.5f) {
+            wrapDiff -= 1.0f;
+        }
+        if (wrapDiff < -0.5f) {
+            wrapDiff += 1.0f;
+        }
+        EXPECT_TRUE(std::fabs(wrapDiff) < 0.03f,
+                    "24-PPQN MIDI Clock PLL failed to lock phase (dsp=%.4f vs ext=%.4f, err=%.4f)",
+                    static_cast<double>(finalPhase), static_cast<double>(extPhase),
+                    static_cast<double>(wrapDiff));
+    }
+
+    std::printf("  LPG silent=%.2e, pingPeak=%.4f, shortTail=%.4f, longTail=%.4f, held=%.4f\n"
+                "  SQ-1 vel=64 RMS parity: drone=%.3f, chordGate=%.3f, 4ch(2v)=%.3f, "
+                "hocket(1v)=%.3f, ping(1v)=%.3f OK\n",
+                silentRms, shortPeakRms, shortTailRms, longTailRms, heldRms, rmsChordDrone,
+                rmsChordGate, rmsFourCh2v, rmsHocket1v, rmsPing1v);
 }
 
 } // namespace

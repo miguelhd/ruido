@@ -578,15 +578,12 @@ void HudGlobalViews::compositeGlobalConfigStrip(int y0, int y1, uint8_t* lumBuf,
         const char* itemLbl = globalConfigItemLabel(itemId);
         const char* valLbl = globalConfigValueLabel(itemId, hud.config, control.global);
         const uint8_t rowLum = selected ? 255u : 174u;
-        const bool transportGatedOff = (itemId == ConfigItemId::MidiTransport) &&
-                                       (hud.config.clockSync == ClockSyncMode::Internal);
-        const uint8_t valLum = transportGatedOff ? (selected ? 148u : 96u) : rowLum;
         if (selected && itemId == ConfigItemId::PressureTouch && noPressureHoldSec_ > 0.0f) {
             // An on/off key (SOLO/MUTE/FREEZE) was touched: say so plainly across the whole row.
             cv.drawSansFlushLeft(kFontSansMedium, 16, ry + 5, "Not pressure sensitive", rowLum, 0);
         } else {
             cv.drawSansFlushLeft(kFontSansMedium, 16, ry + 5, itemLbl, rowLum, 0);
-            cv.drawSansRight(kFontSansMedium, 224, ry + 5, valLbl, valLum, 0);
+            cv.drawSansRight(kFontSansMedium, 224, ry + 5, valLbl, rowLum, 0);
         }
 
         if (selected && itemId == ConfigItemId::PressureTouch && pressMeterPhase_ > 0.002f) {

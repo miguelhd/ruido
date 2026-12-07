@@ -191,11 +191,29 @@ inline void formatClockBpm(char* buf, size_t cap, float bpm, bool midiSynced,
     appendStr(buf, p, cap, " BPM");
 }
 
-// Convert frequency in Hz to compact 12-TET note name ("C-1".."G9") with zero <cmath>.
-inline void formatMidiNoteFromHz(char* buf, size_t cap, float hz) noexcept {
+// Format an exact MIDI note number (`0..127`) as compact 12-TET note name ("C-1".."G9").
+inline void formatMidiNoteNum(char* buf, size_t cap, int8_t midiNote) noexcept {
+    if (midiNote < 0) {
+        appendStr(buf, 0u, cap, "-");
+        return;
+    }
     static constexpr std::array<const char*, 12> kNoteNames = {
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     };
+    const int n = (midiNote > 127) ? 127 : static_cast<int>(midiNote);
+    const int semi = n % 12;
+    const int octave = (n / 12) - 1;
+    size_t p = appendStr(buf, 0u, cap, kNoteNames[static_cast<size_t>(semi)]);
+    if (octave < 0) {
+        p = appendStr(buf, p, cap, "-");
+        appendUInt(buf, p, cap, static_cast<uint32_t>(-octave));
+    } else {
+        appendUInt(buf, p, cap, static_cast<uint32_t>(octave));
+    }
+}
+
+// Convert frequency in Hz to compact 12-TET note name ("C-1".."G9") with zero <cmath>.
+inline void formatMidiNoteFromHz(char* buf, size_t cap, float hz) noexcept {
     const float f = clampf(hz, 8.1758f, 12543.85f);
     const float midiF = 69.0f + 12.0f * fastLog2(f * (1.0f / 440.0f));
     int midiNote = static_cast<int>(midiF + 0.5f);
@@ -204,15 +222,23 @@ inline void formatMidiNoteFromHz(char* buf, size_t cap, float hz) noexcept {
     } else if (midiNote > 127) {
         midiNote = 127;
     }
-    const int semi = midiNote % 12;
-    const int octave = (midiNote / 12) - 1;
-    size_t p = appendStr(buf, 0u, cap, kNoteNames[static_cast<size_t>(semi)]);
-    if (octave < 0) {
-        p = appendStr(buf, p, cap, "-");
-        appendUInt(buf, p, cap, static_cast<uint32_t>(-octave));
-    } else {
-        appendUInt(buf, p, cap, static_cast<uint32_t>(octave));
+    formatMidiNoteNum(buf, cap, static_cast<int8_t>(midiNote));
+}
+
+// Format vactrol LPG decay time (`15 ms` .. `1.5s`) compactly for bottom knob column.
+inline void formatDecayMs(char* buf, size_t cap, float sec) noexcept {
+    const float clamped = clampf(sec, 0.001f, 9.9f);
+    if (clamped >= 0.995f) {
+        const auto tenths = static_cast<uint32_t>(clamped * 10.0f + 0.5f);
+        size_t p = appendUInt(buf, 0u, cap, tenths / 10u);
+        p = appendStr(buf, p, cap, ".");
+        p = appendUInt(buf, p, cap, tenths % 10u);
+        appendStr(buf, p, cap, "s");
+        return;
     }
+    const auto ms = static_cast<uint32_t>(clamped * 1000.0f + 0.5f);
+    const size_t p = appendUInt(buf, 0u, cap, ms);
+    appendStr(buf, p, cap, "ms");
 }
 
 } // namespace ruido

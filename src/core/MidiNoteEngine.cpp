@@ -26,7 +26,7 @@ void MidiNoteEngine::clearControllers() noexcept {
     voiceMod7_.fill(0u);
     voiceChAt7_.fill(0u);
     voicePolyAt7_.fill(0u);
-    voiceDecayCc72_.fill(kDefaultDecayCc72);
+    voiceDecayCc72_.fill(baseDecayCc72_);
     ccRailCoupling7_ = 0u;
     ccFilterScream7_ = 0u;
     ccLowPassDrop7_ = 0u;
@@ -35,6 +35,7 @@ void MidiNoteEngine::clearControllers() noexcept {
 void MidiNoteEngine::reset() noexcept {
     mode_ = MidiNoteMode::Off;
     midiChannel_ = 0u;
+    baseDecayCc72_ = kDefaultDecayCc72;
     voiceStrikeSeq_.fill(0u);
     clearNotesAndGates();
     clearControllers();
@@ -43,8 +44,14 @@ void MidiNoteEngine::reset() noexcept {
 void MidiNoteEngine::syncConfig(const GlobalConfigState& config) noexcept {
     const bool modeChanged = (mode_ != config.midiNoteMode);
     const bool channelChanged = (midiChannel_ != config.midiChannel);
+    const uint8_t nextDecay = static_cast<uint8_t>(config.midiLpgDecayCc72 & 0x7Fu);
+    const bool decayChanged = (baseDecayCc72_ != nextDecay);
     mode_ = config.midiNoteMode;
     midiChannel_ = config.midiChannel;
+    baseDecayCc72_ = nextDecay;
+    if (decayChanged) {
+        voiceDecayCc72_.fill(baseDecayCc72_);
+    }
     if (modeChanged || channelChanged) {
         clearNotesAndGates();
         if (mode_ == MidiNoteMode::Off) {
@@ -97,10 +104,7 @@ float MidiNoteEngine::bendS14ToRatio(int16_t bendS14) noexcept {
 }
 
 float MidiNoteEngine::cc72ToDecaySec(uint8_t value) noexcept {
-    // 15 ms (val 0) -> ~120 ms (val 57) -> 1500 ms (val 127), logarithmic vactrol curve
-    const float u = static_cast<float>(value & 0x7Fu) * (1.0f / 127.0f);
-    constexpr float kSpanOct = cxLog2Pos(kMaxLpgDecaySec / kMinLpgDecaySec);
-    return clampf(kMinLpgDecaySec * fastExp2(u * kSpanOct), kMinLpgDecaySec, kMaxLpgDecaySec);
+    return midiLpgDecayCc72ToSec(value);
 }
 
 bool MidiNoteEngine::onMidiMessage(uint8_t statusByte, uint8_t data1, uint8_t data2) noexcept {
@@ -162,9 +166,7 @@ bool MidiNoteEngine::handleNoteOn(uint8_t ch, uint8_t note, uint8_t velocity) no
         sustainedMask_ = 0x00u;
         for (size_t v = 0u; v < kNumOscillators; ++v) {
             voiceVel7_[v] = vel7;
-            if (isGate) {
-                ++voiceStrikeSeq_[v];
-            }
+            ++voiceStrikeSeq_[v];
         }
         return true;
     }
@@ -216,6 +218,7 @@ bool MidiNoteEngine::handleNoteOn(uint8_t ch, uint8_t note, uint8_t velocity) no
         }
         const size_t v = static_cast<size_t>(note & 3u);
         const uint8_t vBit = static_cast<uint8_t>(1u << v);
+        voiceNote_[v] = noteI8;
         voiceVel7_[v] = vel7;
         heldMask_ &= static_cast<uint8_t>(~vBit);
         sustainedMask_ &= static_cast<uint8_t>(~vBit);
@@ -454,6 +457,7 @@ void MidiNoteEngine::apply(EngineControlState& state) const noexcept {
     case MidiNoteMode::PolyHocket: {
         out.gatedVoiceMask = 0x0Fu;
         out.pingVoiceMask = 0x00u;
+        out.voiceGainQ7 = (mode_ == MidiNoteMode::PolyHocket) ? 205u : 192u;
         out.gateHeldMask = static_cast<uint8_t>((heldMask_ | sustainedMask_) & 0x0Fu);
         for (size_t v = 0u; v < kNumOscillators; ++v) {
             if (voiceNote_[v] >= 0) {
@@ -469,6 +473,7 @@ void MidiNoteEngine::apply(EngineControlState& state) const noexcept {
         const bool isGate = (mode_ == MidiNoteMode::ChordGate);
         out.gatedVoiceMask = isGate ? 0x0Fu : 0x00u;
         out.pingVoiceMask = 0x00u;
+        out.voiceGainQ7 = 128u;
         if (chordHasNote_ != 0u) {
             const float rootHz = midiNoteToHz(chordRootNote_) * bendS14ToRatio(voiceBendS14_[0]);
             const float panelRefHz =
@@ -487,6 +492,7 @@ void MidiNoteEngine::apply(EngineControlState& state) const noexcept {
     case MidiNoteMode::PingVoices: {
         out.gatedVoiceMask = 0x0Fu;
         out.pingVoiceMask = 0x0Fu;
+        out.voiceGainQ7 = 230u;
         out.gateHeldMask = 0x00u;
         break;
     }
@@ -496,6 +502,39 @@ void MidiNoteEngine::apply(EngineControlState& state) const noexcept {
     }
 
     state.midi = out;
+}
+
+void MidiNoteEngine::fillHudNotes(
+    const EngineControlState& state, std::array<int8_t, kNumOscillators>& outNotes,
+    std::array<uint8_t, kNumOscillators>& outVel7, uint8_t& outHeldMask,
+    std::array<uint8_t, kNumOscillators>& outStrikeSeq) const noexcept {
+    outNotes.fill(-1);
+    outVel7 = voiceVel7_;
+    outStrikeSeq = voiceStrikeSeq_;
+    outHeldMask = 0u;
+    if (mode_ == MidiNoteMode::Off) {
+        return;
+    }
+    if (mode_ == MidiNoteMode::ChordDrone || mode_ == MidiNoteMode::ChordGate) {
+        if (chordHasNote_ != 0u) {
+            constexpr float kInv440 = 1.0f / 440.0f;
+            for (size_t v = 0u; v < kNumOscillators; ++v) {
+                const float hz = (state.midi.voiceFreqHz[v] > 0.0f) ? state.midi.voiceFreqHz[v]
+                                                                    : state.voices[v].frequencyHz;
+                const float exact = 69.0f + 12.0f * fastLog2(clampf(hz * kInv440, 1.0e-4f, 64.0f));
+                const int32_t rounded =
+                    static_cast<int32_t>(exact + ((exact >= 0.0f) ? 0.5f : -0.5f));
+                outNotes[v] =
+                    static_cast<int8_t>((rounded < 0) ? 0 : ((rounded > 127) ? 127 : rounded));
+            }
+            outHeldMask = (mode_ == MidiNoteMode::ChordDrone)
+                              ? 0x0Fu
+                              : static_cast<uint8_t>((heldMask_ | sustainedMask_) & 0x0Fu);
+        }
+        return;
+    }
+    outNotes = voiceNote_;
+    outHeldMask = static_cast<uint8_t>((heldMask_ | sustainedMask_) & 0x0Fu);
 }
 
 } // namespace ruido

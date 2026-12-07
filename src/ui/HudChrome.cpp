@@ -169,6 +169,29 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
             tgtSigned = 2.0f * norm - 1.0f;
             break;
         }
+        case KnobBankMode::MidiSeq: {
+            float norm = 0.0f;
+            const MidiNoteMode nm = hud.config.midiNoteMode;
+            const bool lpgActive =
+                (nm == MidiNoteMode::FourChGate || nm == MidiNoteMode::ChordGate ||
+                 nm == MidiNoteMode::PolyHocket || nm == MidiNoteMode::PingVoices);
+            if (k == 0u) {
+                norm = static_cast<float>(hud.config.midiLpgDecayCc72 & 0x7Fu) * (1.0f / 127.0f);
+                if (!lpgActive) {
+                    out.focused[k] = false;
+                }
+            } else if (k == 1u) {
+                norm = static_cast<float>(hud.config.midiChannel) * (1.0f / 16.0f);
+            } else if (k == 2u) {
+                norm = (hud.config.clockSync == ClockSyncMode::Auto) ? 1.0f : 0.0f;
+            } else {
+                norm = static_cast<float>(static_cast<uint8_t>(hud.config.midiTransport)) * 0.5f;
+            }
+            tgtSigned = 2.0f * clampf(norm, 0.0f, 1.0f) - 1.0f;
+            out.posSigned[k] = tgtSigned;
+            out.dimAmount[k] = (k == 0u && !lpgActive) ? 1.0f : 0.0f;
+            continue;
+        }
         default:
             break;
         }
@@ -212,6 +235,9 @@ void prepareHudChrome(PreparedHudChrome& out, const EngineControlState& control,
     }
     if (hud.knobBank == KnobBankMode::Panning && control.global.monoCollapse &&
         control.keyMod.spatialFocus <= 0.001f) {
+        return;
+    }
+    if (hud.knobBank == KnobBankMode::MidiSeq && !isMidiSeqActive(hud)) {
         return;
     }
     const bool showOscModRow = shouldShowOscModRow(hud);
@@ -311,6 +337,9 @@ void compositeBottomKnobStrip(const MonoStripCanvas& cv, const PreparedHudChrome
     if (hud.knobBank == KnobBankMode::Panning && control.global.monoCollapse &&
         control.keyMod.spatialFocus <= 0.001f) {
         cv.drawSansCentered(kFontSansSmall, 120, 205, "OUTPUT ROUTING SET TO MONO", 154u, 1);
+        return;
+    }
+    if (hud.knobBank == KnobBankMode::MidiSeq && !isMidiSeqActive(hud)) {
         return;
     }
 

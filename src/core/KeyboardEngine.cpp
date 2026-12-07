@@ -686,10 +686,7 @@ void KeyboardEngine::stepAndComputeKeyLeds(float dtSec, float animPhase,
         setPanelBtnLed(outLeds, ButtonId::OctPlus, 1.0f);
     }
     if (!hud.shiftHeld) {
-        const bool nonHomePage = hud.fxPageOpen || hud.selPageOpen || hud.lfoPageOpen ||
-                                 hud.editPageOpen || hud.panPageOpen || hud.configPageOpen ||
-                                 hud.saveArmed;
-        if (!nonHomePage) {
+        if (!hasNonHomePageOpen(hud) && !hud.saveArmed) {
             setPanelBtnLed(outLeds, ButtonId::Home, 1.0f);
         } else if (hud.selPageOpen) {
             setPanelBtnLed(outLeds, ButtonId::Sel, 1.0f);
