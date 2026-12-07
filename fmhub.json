@@ -1,5 +1,5 @@
 {
-  "what": "v0.9 adds 5 MIDI note modes, a live 4-track SEQ monitor, tighter MIDI clock sync, and exact LFO rates. Ruido is a 4-oscillator drone & noise synth with coupled voices, dual resonant filters, scene morphing, and pressure-sensitive punch-in effects.",
+  "what": "Ruido is a 4-oscillator drone and noise synth with coupled voices, dual resonant filters, 8 LFOs, saved scenes with morphing, and pressure-sensitive punch-in effects. Built as a dry stereo source for FX pedals and modular rigs, now with TRS/USB MIDI input and a live note monitor in v0.9.",
   "author": "Miguel Hernández Domenech",
   "kinds": ["synth", "drone", "other"],
   "cheat": "https://noisexrecords.com/ruido",

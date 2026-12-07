@@ -113,7 +113,7 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
     const SavePageMode pageMode = liveSave ? frameHud.savePageMode : latchedPageMode_;
     const bool deleteMode = (pageMode == SavePageMode::Delete);
 
-    // 1. SEL-Matched Mode Carousel Banner (`STORE SCENE >` <-> `< DELETE SCENE >` <-> `< INIT
+    // 1. SEL-Matched Mode Carousel Banner (`SAVE SCENE >` <-> `< DELETE SCENE >` <-> `< INIT
     // SCENE`)
     if (y1 > 30 && y0 < 52) {
         if (pageMode != SavePageMode::Store) {
@@ -126,17 +126,17 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
         }
         const char* title = deleteMode                         ? "DELETE SCENE"
                             : (pageMode == SavePageMode::Init) ? "INIT SCENE"
-                                                               : "STORE SCENE";
+                                                               : "SAVE SCENE";
         cv.drawSansCentered(kFontSansBold, 120, kKeybedCarouselTitleY, title, 255u, 0);
     }
 
-    // 2. Open, Container-Free 4-Slot Status Columns (`ACTIVE` / `STORED` / `EMPTY`)
+    // 2. Open, Container-Free 4-Slot Status Columns (`ACTIVE` / `SAVED` / `EMPTY`)
     if (y1 > 52 && y0 < 84) {
         for (size_t s = 0u; s < kNumSnapshots; ++s) {
             const int cx = static_cast<int>(kSceneNodeX[s] + 0.5f);
             const bool occ = (occMask & (1u << s)) != 0u;
             const char numStr[2] = {static_cast<char>('1' + s), '\0'};
-            const char* statusStr = !occ ? "EMPTY" : ((s == actSlot) ? "ACTIVE" : "STORED");
+            const char* statusStr = !occ ? "EMPTY" : ((s == actSlot) ? "ACTIVE" : "SAVED");
             uint8_t numGray = 72u;
             uint8_t statusGray = 64u;
             if (deleteMode) {
@@ -171,9 +171,9 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
     // 4. Calm 2-Line Footer (`y = 202..228`; suppressed when `KNOB 1-4` strip wakes)
     if (y1 > 200 && y0 < 234 && frameHud.knobBank == KnobBankMode::None) {
         const char* line1 = deleteMode
-                                ? ((occMask == 0u) ? "NO STORED SCENES" : "TAP SCENE KEY TO DELETE")
+                                ? ((occMask == 0u) ? "NO SAVED SCENES" : "TAP SCENE KEY TO DELETE")
                             : (pageMode == SavePageMode::Init) ? "SET SCENE TO NEUTRAL"
-                                                               : "TAP SCENE KEY TO STORE";
+                                                               : "TAP SCENE KEY TO SAVE";
         const char* line2 = deleteMode                         ? "TAP SAVE OR SELECT TO INIT"
                             : (pageMode == SavePageMode::Init) ? "TAP SAVE OR HOME TO EXIT"
                                                                : "TAP SAVE OR SELECT TO DELETE";
