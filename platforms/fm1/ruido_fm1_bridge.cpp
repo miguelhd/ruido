@@ -631,6 +631,12 @@ void ruido_fm1_on_midi_rt(uint8_t status_byte) {
     refreshGate43StatusWords();
 }
 
+void ruido_fm1_on_midi_msg(uint8_t status_byte, uint8_t data1, uint8_t data2) {
+    if (g_ruido_ic_ctrl.engineReady.load(std::memory_order_acquire) != 0u) {
+        controller()->onMidiMessage(status_byte, data1, data2);
+    }
+}
+
 void ruido_fm1_tick_and_prepare_ms(uint32_t elapsed_ms) {
     if (g_ruido_ic_ctrl.engineReady.load(std::memory_order_acquire) == 0u) {
         return;

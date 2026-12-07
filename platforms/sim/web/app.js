@@ -404,12 +404,13 @@ function bindKnobs() {
         e.preventDefault();
         const knobBank =
           uiWasm && uiPtrs ? Math.round(uiF32[uiPtrs.summary + WASM_SUMMARY.KNOB_BANK]) : 0;
-        // KnobBankMode: Lfo = 6, None (GlobalConfig / SEL / SAVE / Scene) = 8
+        // KnobBankMode: Lfo = 6, None (GlobalConfig / SEL / SAVE / Scene) = 8, MidiSeq = 9
         const isDiscrete =
           encId === 0 ||
           encId === 1 ||
           (encId === 2 && knobBank === 8) ||
-          (encId === 3 && knobBank === 6);
+          ((encId === 3 || encId === 5) && knobBank === 6) ||
+          (knobBank === 9 && encId >= 4 && encId <= 6);
 
         if (isDiscrete) {
           if (e.deltaMode === 1 || Math.abs(e.deltaY) >= 24) {
@@ -935,8 +936,17 @@ async function initWebMidi() {
       const status = ev.data[0] & 0xf0;
       const msgCh = (ev.data[0] & 0x0f) + 1;
       const cfgCh = uiPtrs ? Math.round(uiF32[uiPtrs.summary + WASM_SUMMARY.MIDI_CHANNEL_IN]) : 0;
+      const noteMode = uiPtrs ? Math.round(uiF32[uiPtrs.summary + WASM_SUMMARY.MIDI_NOTE_MODE]) : 0;
       const d1 = ev.data[1];
       const d2 = ev.data.length > 2 ? ev.data[2] : 0;
+
+      if (noteMode > 0 && status >= 0x80 && status < 0xf0) {
+        ensureAudioRunning();
+        uiWasm.wasm_ui_midi_message(ev.data[0], d1, d2);
+        flushControlToWorklet();
+        return;
+      }
+
       const isNoteOff = status === 0x80 || (status === 0x90 && d2 === 0);
       if (cfgCh > 0 && msgCh !== cfgCh && !isNoteOff) return;
 

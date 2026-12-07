@@ -86,7 +86,7 @@ constexpr bool isColumnSpotlightMode(const HudState& hud) noexcept {
            hud.mode == HudMode::VoiceDrift || hud.mode == HudMode::VoiceFilter ||
            hud.mode == HudMode::Amplitude || hud.mode == HudMode::Panning ||
            hud.mode == HudMode::VoiceGate || hud.mode == HudMode::VoicePressure ||
-           hud.mode == HudMode::VoiceLfo ||
+           hud.mode == HudMode::VoiceLfo || hud.mode == HudMode::MidiSeq ||
            (hud.mode == HudMode::KeyboardPlay && isPerOscKnobBank(hud.knobBank));
 }
 
@@ -242,13 +242,22 @@ inline void formatColumnRoleAndValue(const EngineControlState& control, const Hu
     switch (hud.knobBank) {
     case KnobBankMode::Frequency: {
         const VoiceParams& vp = control.voices[k];
-        size_t p = appendStr(roleLbl, 0u, roleCap, "OSC ");
-        appendUInt(roleLbl, p, roleCap, static_cast<uint32_t>(k + 1u));
+        const float midiHz = control.midi.voiceFreqHz[k];
         const float pMul = computeVoicePitchRatio(control.voicePressure[k], pitchMode) *
                            control.keyMod.voicePitchMul[k];
-        formatCompactHz(
-            valStr, valCap,
-            clampf(computeLiveVoicePitchHz(vp, lfoA, lfoB) * pMul, 0.005f, kAudioFreqMaxHz * 4.0f));
+        const float liveHz = clampf(computeLiveVoicePitchHz(vp, lfoA, lfoB, midiHz) * pMul, 0.005f,
+                                    kAudioFreqMaxHz * 4.0f);
+        if (midiHz > 0.0f) {
+            char noteBuf[8]{};
+            formatMidiNoteFromHz(noteBuf, sizeof(noteBuf), midiHz);
+            size_t p = appendUInt(roleLbl, 0u, roleCap, static_cast<uint32_t>(k + 1u));
+            p = appendStr(roleLbl, p, roleCap, " ");
+            appendStr(roleLbl, p, roleCap, noteBuf);
+        } else {
+            size_t p = appendStr(roleLbl, 0u, roleCap, "OSC ");
+            appendUInt(roleLbl, p, roleCap, static_cast<uint32_t>(k + 1u));
+        }
+        formatCompactHz(valStr, valCap, liveHz);
         break;
     }
     case KnobBankMode::PulseWidth: {
@@ -340,6 +349,40 @@ inline void formatColumnRoleAndValue(const EngineControlState& control, const Hu
             appendStr(roleLbl, 0u, roleCap, "DEPTH");
             const float liveDepth = (sub == 0u) ? computeLiveLfoADepth(vp, lfoBRaw) : vp.lfoBDepth;
             formatPercent(valStr, valCap, liveDepth);
+        }
+        break;
+    }
+    case KnobBankMode::MidiSeq: {
+        const MidiNoteMode nm = hud.config.midiNoteMode;
+        const bool lpgActive = (nm == MidiNoteMode::FourChGate || nm == MidiNoteMode::ChordGate ||
+                                nm == MidiNoteMode::PolyHocket || nm == MidiNoteMode::PingVoices);
+        if (k == 0u) {
+            appendStr(roleLbl, 0u, roleCap, "TAIL");
+            if (!lpgActive) {
+                outGlobal.disabled = true;
+                appendStr(valStr, 0u, valCap, "OPEN");
+            } else {
+                formatDecayMs(valStr, valCap, midiLpgDecayCc72ToSec(hud.config.midiLpgDecayCc72));
+            }
+        } else if (k == 1u) {
+            appendStr(roleLbl, 0u, roleCap, "CH");
+            const uint8_t ch = (hud.config.midiChannel <= 16u) ? hud.config.midiChannel : 0u;
+            if (nm == MidiNoteMode::FourChGate) {
+                const uint32_t baseCh = (ch == 0u) ? 1u : static_cast<uint32_t>(ch);
+                const uint32_t endCh = ((baseCh + 2u) % 16u) + 1u;
+                size_t p = appendUInt(valStr, 0u, valCap, baseCh);
+                p = appendStr(valStr, p, valCap, "-");
+                appendUInt(valStr, p, valCap, endCh);
+            } else {
+                appendStr(valStr, 0u, valCap, kMidiChannelLabels[ch]);
+            }
+        } else if (k == 2u) {
+            appendStr(roleLbl, 0u, roleCap, "CLOCK");
+            appendStr(valStr, 0u, valCap,
+                      (hud.config.clockSync == ClockSyncMode::Internal) ? "OFF" : "AUTO");
+        } else {
+            appendStr(roleLbl, 0u, roleCap, "RUN/STOP");
+            appendStr(valStr, 0u, valCap, midiTransportShortLabel(hud.config.midiTransport));
         }
         break;
     }

@@ -26,6 +26,7 @@ constexpr std::array<float, kNumOscillators> kWideFanPans = {-1.0f, -0.52f, 0.52
 RUIDO_NOINLINE void DroneEngineCore::init(EngineSharedBuses& buses, float baseSampleRate) noexcept {
     baseSampleRate_ = (baseSampleRate >= 16000.0f && baseSampleRate <= 384000.0f) ? baseSampleRate
                                                                                   : kBaseSampleRate;
+    invBaseSampleRate_ = 1.0f / baseSampleRate_;
     oversampledRate_ = baseSampleRate_ * static_cast<float>(kOversampleFactor);
     invOversampledRate_ = 1.0f / oversampledRate_;
     hzToBasePhaseU32_ = 4294967296.0f / baseSampleRate_;
@@ -59,10 +60,21 @@ RUIDO_NOINLINE void DroneEngineCore::init(EngineSharedBuses& buses, float baseSa
     lastControlPtr_ = &initState;
     lastControlSeq_ = buses.controlBus.readSeq();
     prevStutterEdgeSec_ = kStutterEdgeSec;
+    midiLpgEnv_.fill(0.0f);
+    midiLpgPeak_.fill(0.0f);
+    midiLpgDecaySec_ = initState.midi.voiceDecaySec;
+    lastMidiStrikeSeq_ = initState.midi.voiceStrikeSeq;
+    midiLpgAttackMask_ = 0u;
+    midiGatedMask_ = initState.midi.gatedVoiceMask;
+    midiGateHeldMask_ = initState.midi.gateHeldMask;
+    midiPingMask_ = initState.midi.pingVoiceMask;
+    midiVoiceGain_ = (initState.midi.voiceGainQ7 == 0u)
+                         ? 1.0f
+                         : static_cast<float>(initState.midi.voiceGainQ7) * (1.0f / 128.0f);
     for (size_t i = 0u; i < kNumOscillators; ++i) {
         VoiceSmoothers& sm = voiceSmoothers_[i];
         sm.logSmoothers.setTimeConstant(kPotPoleTauSec, baseSampleRate_);
-        sm.logSmoothers.snapChannel(0u, initState.voices[i].frequencyHz);
+        sm.logSmoothers.snapChannel(0u, effectiveVoiceBaseHz(initState, i));
         sm.logSmoothers.snapChannel(1u, initState.voices[i].hpCutoffHz);
         sm.logSmoothers.snapChannel(2u, initState.voices[i].lpCutoffHz);
         sm.logSmoothers.snapChannel(3u, initState.keyMod.voicePitchMul[i]);
@@ -131,11 +143,19 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
         }
     }
 
+    midiGatedMask_ = state.midi.gatedVoiceMask;
+    midiGateHeldMask_ = state.midi.gateHeldMask;
+    midiPingMask_ = state.midi.pingVoiceMask;
+    midiVoiceGain_ = (state.midi.voiceGainQ7 == 0u)
+                         ? 1.0f
+                         : static_cast<float>(state.midi.voiceGainQ7) * (1.0f / 128.0f);
     for (size_t i = 0u; i < kNumOscillators; ++i) {
         const VoiceParams& vp = state.voices[i];
         VoiceSmoothers& sm = voiceSmoothers_[i];
+        const uint8_t vBit = static_cast<uint8_t>(1u << i);
 
-        const float clampedBaseHz = clampf(vp.frequencyHz, kAudioFreqMinHz, kAudioFreqMaxHz);
+        const float clampedBaseHz =
+            clampf(effectiveVoiceBaseHz(state, i), kAudioFreqMinHz, kAudioFreqMaxHz);
         const float pw =
             clampf(vp.pulseWidth + state.keyMod.voicePwDelta[i], kPulseWidthMin, kPulseWidthMax);
         const float dr = clampf(
@@ -146,7 +166,11 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
         const float lpRes = clampf(vp.lpResonance, 0.0f, 1.0f);
         const float amp = clampf(vp.amplitude, 0.0f, 1.0f);
         const float pan = clampf(vp.pan, -1.0f, 1.0f);
-        const float press = clampf(state.voicePressure[i], 0.0f, 1.0f);
+        const float rawPress = clampf(state.voicePressure[i], 0.0f, 1.0f);
+        const float midiMod = state.global.pitchPressureMode
+                                  ? 0.0f
+                                  : clampf(state.midi.voiceFilterMod[i], 0.0f, 1.0f);
+        const float press = (rawPress > midiMod) ? rawPress : midiMod;
         const float gateTarget = vp.muted ? 0.0f : 1.0f;
         const float kGain = clampf(state.keyMod.voiceGainMul[i], 0.0f, 1.5f);
         const float kPitch = clampf(state.keyMod.voicePitchMul[i], 0.125f, 8.0f);
@@ -155,6 +179,29 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
         const float kFold = clampf(state.keyMod.foldDepth[i], 0.0f, 1.0f);
         const float kCrush = clampf(state.keyMod.crushDepth[i], 0.0f, 1.0f);
         stutterRatesHz_[i] = clampf(state.keyMod.stutterRateHz[i], 1.0f, 30.0f);
+        midiLpgDecaySec_[i] = clampf(state.midi.voiceDecaySec[i], 0.015f, 1.50f);
+
+        bool snapFreshMidiPitch = false;
+        if ((midiGatedMask_ & vBit) != 0u) {
+            const float vNorm = clampf(state.midi.voiceVelocity[i], 0.0f, 1.0f);
+            const float velPeak =
+                clampf(0.24f + 0.76f * (1.0f - (1.0f - vNorm) * (1.0f - vNorm)), 0.24f, 1.0f);
+            if (state.midi.voiceStrikeSeq[i] != lastMidiStrikeSeq_[i]) {
+                lastMidiStrikeSeq_[i] = state.midi.voiceStrikeSeq[i];
+                midiLpgPeak_[i] = velPeak;
+                midiLpgAttackMask_ |= vBit;
+                if (midiLpgEnv_[i] <= 0.005f) {
+                    snapFreshMidiPitch = true;
+                }
+            } else if ((midiGateHeldMask_ & vBit) != 0u && (midiPingMask_ & vBit) == 0u) {
+                midiLpgPeak_[i] = velPeak;
+            }
+        } else {
+            lastMidiStrikeSeq_[i] = state.midi.voiceStrikeSeq[i];
+            midiLpgEnv_[i] = 0.0f;
+            midiLpgPeak_[i] = 0.0f;
+            midiLpgAttackMask_ &= static_cast<uint8_t>(~vBit);
+        }
 
         if (snapImmediate) {
             sm.logSmoothers.snapChannel(0u, clampedBaseHz);
@@ -180,15 +227,22 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
             prevOscFreqHz_[i] = clampf(clampedBaseHz * kPitch * computeVoicePitchRatio(press, pm),
                                        0.005f, kAudioFreqMaxHz * 4.0f);
         } else {
-            sm.logSmoothers.setTarget(0u, clampedBaseHz);
+            if (snapFreshMidiPitch) {
+                sm.logSmoothers.snapChannel(0u, clampedBaseHz);
+                prevOscFreqHz_[i] = clampedBaseHz;
+            } else {
+                sm.logSmoothers.setTarget(0u, clampedBaseHz);
+            }
             sm.logSmoothers.setTarget(1u, hpHz);
             sm.logSmoothers.setTarget(2u, lpHz);
             sm.potSmoothers.setTarget(0u, pw);
             sm.potSmoothers.setTarget(1u, dr);
             sm.potSmoothers.setTarget(2u, hpRes);
             sm.potSmoothers.setTarget(3u, lpRes);
-            if (sm.vactrolMods.current(0u) <= 1.0e-4f && sm.pressure.current() <= 1.0e-4f &&
-                gateTarget > 0.5f) {
+            const bool wakingFromPatchMute = sm.vactrolMods.current(0u) <= 1.0e-4f &&
+                                             sm.pressure.current() <= 1.0e-4f && gateTarget > 0.5f;
+            const bool wakingFromKeyMute = sm.vactrolMods.current(1u) <= 1.0e-4f && kGain > 0.5f;
+            if (wakingFromPatchMute || wakingFromKeyMute) {
                 // Voice is currently completely silent: snap remembered amplitude to new target
                 // before opening vactrol gate so fading in from 0% never blips upward.
                 sm.potSmoothers.snapChannel(4u, amp);
@@ -207,18 +261,26 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
         }
     }
 
-    const float coupling = clampf(state.global.circuitCoupling, 0.0f, 1.0f);
+    const float baseCpl = clampf(state.global.circuitCoupling, 0.0f, 1.0f);
+    const float ccCpl = clampf(state.midi.ccRailCoupling, 0.0f, 1.0f);
+    const float coupling = clampf(baseCpl + (1.0f - baseCpl) * ccCpl, 0.0f, 1.0f);
     const float trim = clampf(state.global.masterTrim, 0.0f, 1.5f);
     const float monoTarget = state.global.monoCollapse ? 1.0f : 0.0f;
     const float runTarget = state.global.masterRun ? 1.0f : 0.0f;
     const float pitchTarget = state.global.pitchPressureMode ? 1.0f : 0.0f;
+    const float dubLpfTarget = (state.keyMod.dubLpfDrop > state.midi.ccLowPassDrop)
+                                   ? state.keyMod.dubLpfDrop
+                                   : state.midi.ccLowPassDrop;
+    const float screamTarget = (state.keyMod.filterScream > state.midi.ccFilterScream)
+                                   ? state.keyMod.filterScream
+                                   : state.midi.ccFilterScream;
     const std::array<float, 7> punchTargets = {
         clampf(state.keyMod.overloadSurge, 0.0f, 1.0f),
-        clampf(state.keyMod.dubLpfDrop, 0.0f, 1.0f),
+        clampf(dubLpfTarget, 0.0f, 1.0f),
         clampf(state.keyMod.spatialFocus, -1.0f, 1.0f),
         clampf(state.keyMod.ringModMix, 0.0f, 1.0f),
         clampf(state.keyMod.hardSyncAmount, 0.0f, 1.0f),
-        clampf(state.keyMod.filterScream, 0.0f, 1.0f),
+        clampf(screamTarget, 0.0f, 1.0f),
         clampf(state.keyMod.masterHpfSweep, 0.0f, 1.0f),
     };
     stasisFreeze_ = state.keyMod.stasisFreeze;
@@ -333,11 +395,36 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
         const bool refreshCoeffs = (chunk >= 4u) || ((baseFrame & 3u) == 0u) || isLastChunk;
 #endif
 
+        const float subDtSec = static_cast<float>(stride) * invBaseSampleRate_;
         for (size_t i = 0u; i < kNumOscillators; ++i) {
             VoiceSmoothers& sm = voiceSmoothers_[i];
             VoiceCoeffCache& cache = coeffCache_[i];
             const VoiceLfoFrame& lfoA = lfoFrames[i];
             const VoiceLfoFrame& lfoB = lfoFrames[4u + i];
+            const uint8_t vBit = static_cast<uint8_t>(1u << i);
+
+            float midiLpgMul = 1.0f;
+            if ((midiGatedMask_ & vBit) != 0u) {
+                if (!stoppedSilent) {
+                    if ((midiLpgAttackMask_ & vBit) != 0u) {
+                        const float atk = 1.0f - fastExpNeg(subDtSec * (1.0f / 0.0022f));
+                        midiLpgEnv_[i] += (midiLpgPeak_[i] - midiLpgEnv_[i]) * atk;
+                        if (midiLpgEnv_[i] >= midiLpgPeak_[i] * 0.96f) {
+                            midiLpgEnv_[i] = midiLpgPeak_[i];
+                            midiLpgAttackMask_ &= static_cast<uint8_t>(~vBit);
+                        }
+                    } else if ((midiGateHeldMask_ & vBit) != 0u && (midiPingMask_ & vBit) == 0u) {
+                        const float trk = 1.0f - fastExpNeg(subDtSec * (1.0f / 0.008f));
+                        midiLpgEnv_[i] += (midiLpgPeak_[i] - midiLpgEnv_[i]) * trk;
+                    } else if (midiLpgEnv_[i] > 0.0f) {
+                        midiLpgEnv_[i] *= fastExpNeg(subDtSec * fastRecipPos(midiLpgDecaySec_[i]));
+                        if (midiLpgEnv_[i] < 1.0e-4f) {
+                            midiLpgEnv_[i] = 0.0f;
+                        }
+                    }
+                }
+                midiLpgMul = midiLpgEnv_[i];
+            }
 
             const float p = sm.pressure.nextN(stride);
             const float baseGate = sm.vactrolMods.nextN(0u, stride);
@@ -388,6 +475,13 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
                 };
                 mod = applyFilterPerformanceMacros(mod, fltMacros);
             }
+            if ((midiGatedMask_ & vBit) != 0u && midiLpgMul < 0.999f && mod.lpCutoffHz > 120.0f) {
+                constexpr float kLpgFloorLog2 = cxLog2Pos(120.0f);
+                const float lpgCurve = midiLpgMul * (1.25f - 0.25f * midiLpgMul);
+                const float lpgSpanOct = fastLog2(mod.lpCutoffHz) - kLpgFloorLog2;
+                mod.lpCutoffHz = clampf(120.0f * fastExp2(lpgSpanOct * lpgCurve),
+                                        kFilterCutoffMinHz, kFilterCutoffMaxHz);
+            }
 
             if (surgeDrive > 0.0f) {
                 modAmp = clampf(modAmp + (1.0f - modAmp) * surgeDrive, 0.0f, 1.0f);
@@ -419,7 +513,10 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
                     invOversampledRate_, chGain.preDrive);
             }
 
-            const float ampGate = chGain.postVca * mod.effectiveGate * kGainMul * stutMul;
+            const float midiGain =
+                ((midiGatedMask_ & vBit) != 0u) ? (midiLpgMul * midiVoiceGain_) : 1.0f;
+            const float ampGate =
+                chGain.postVca * mod.effectiveGate * kGainMul * stutMul * midiGain;
             vcaGates[i] = ampGate;
             const float voiceGain = ampGate * kVoiceSumScale;
             voiceScopeScale[i] = ampGate * runScale * 0.25f;

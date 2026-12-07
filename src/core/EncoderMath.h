@@ -29,11 +29,155 @@ inline float adjustFilterCutoff(float currentHz, int32_t ticks, KnobRate rate) n
     return clampf(currentHz * fastExp2(octDelta), kFilterCutoffMinHz, kFilterCutoffMaxHz);
 }
 
-inline float adjustLfoRate(float currentHz, int32_t ticks, KnobRate rate) noexcept {
-    const float octPerStep =
-        (rate == KnobRate::Fine) ? 0.00250f : ((rate == KnobRate::Coarse) ? 0.13600f : 0.04200f);
-    const float octDelta = static_cast<float>(ticks) * octPerStep;
-    return clampf(currentHz * fastExp2(octDelta), kLfoFreqMinHz, kLfoFreqMaxHz);
+// Step size in milliHz for one physical encoder detent (4 X4 quadrature ticks).
+// Every band boundary is a common multiple of its adjacent step sizes so stepping CW and CCW
+// across boundaries is 100% reversible and every LFO lands on exact integer and clean decimal
+// rates regardless of its initial preset frequency.
+inline int32_t lfoRateStepMilliHz(int32_t mHz, int32_t dir, KnobRate rate) noexcept {
+    const int32_t probe = (dir < 0) ? (mHz - 1) : mHz;
+    if (rate == KnobRate::Fine) {
+        if (probe < 1000) {
+            return 10; // 0.01 .. 1.00 Hz: 0.01 Hz
+        }
+        if (probe < 5000) {
+            return 50; // 1.00 .. 5.00 Hz: 0.05 Hz
+        }
+        if (probe < 20000) {
+            return 100; // 5.0 .. 20.0 Hz: 0.10 Hz
+        }
+        if (probe < 50000) {
+            return 500; // 20 .. 50 Hz: 0.50 Hz
+        }
+        if (probe < 200000) {
+            return 1000; // 50 .. 200 Hz: 1.0 Hz
+        }
+        if (probe < 500000) {
+            return 5000; // 200 .. 500 Hz: 5.0 Hz
+        }
+        return 10000; // 500 .. 2000 Hz: 10 Hz
+    }
+    if (rate == KnobRate::Coarse) {
+        if (probe < 100) {
+            return 50; // 0.01 .. 0.10 Hz: 0.05 Hz
+        }
+        if (probe < 500) {
+            return 100; // 0.10 .. 0.50 Hz: 0.10 Hz
+        }
+        if (probe < 2000) {
+            return 500; // 0.50 .. 2.00 Hz: 0.50 Hz
+        }
+        if (probe < 5000) {
+            return 1000; // 2.0 .. 5.0 Hz: 1.0 Hz
+        }
+        if (probe < 10000) {
+            return 2500; // 5.0 .. 10.0 Hz: 2.5 Hz
+        }
+        if (probe < 20000) {
+            return 5000; // 10 .. 20 Hz: 5.0 Hz
+        }
+        if (probe < 50000) {
+            return 10000; // 20 .. 50 Hz: 10 Hz
+        }
+        if (probe < 100000) {
+            return 25000; // 50 .. 100 Hz: 25 Hz
+        }
+        if (probe < 200000) {
+            return 50000; // 100 .. 200 Hz: 50 Hz
+        }
+        if (probe < 500000) {
+            return 100000; // 200 .. 500 Hz: 100 Hz
+        }
+        if (probe < 1000000) {
+            return 250000; // 500 .. 1000 Hz: 250 Hz
+        }
+        return 500000; // 1000 .. 2000 Hz: 500 Hz
+    }
+    if (probe < 100) {
+        return 10; // 0.01 .. 0.10 Hz: 0.01 Hz
+    }
+    if (probe < 500) {
+        return 50; // 0.10 .. 0.50 Hz: 0.05 Hz
+    }
+    if (probe < 2000) {
+        return 100; // 0.50 .. 2.00 Hz: 0.10 Hz
+    }
+    if (probe < 5000) {
+        return 200; // 2.00 .. 5.00 Hz: 0.20 Hz
+    }
+    if (probe < 10000) {
+        return 500; // 5.0 .. 10.0 Hz: 0.50 Hz
+    }
+    if (probe < 20000) {
+        return 1000; // 10 .. 20 Hz: 1.0 Hz
+    }
+    if (probe < 50000) {
+        return 2000; // 20 .. 50 Hz: 2.0 Hz
+    }
+    if (probe < 100000) {
+        return 5000; // 50 .. 100 Hz: 5.0 Hz
+    }
+    if (probe < 200000) {
+        return 10000; // 100 .. 200 Hz: 10 Hz
+    }
+    if (probe < 500000) {
+        return 25000; // 200 .. 500 Hz: 25 Hz
+    }
+    if (probe < 1000000) {
+        return 50000; // 500 .. 1000 Hz: 50 Hz
+    }
+    return 100000; // 1000 .. 2000 Hz: 100 Hz
+}
+
+template <typename AccumInt>
+inline float adjustLfoRate(float currentHz, int32_t ticks, KnobRate rate,
+                           AccumInt& accum) noexcept {
+    constexpr int32_t kDetentThreshold = 4;
+    constexpr int32_t kMinMHz = 10;      // 0.01 Hz
+    constexpr int32_t kMaxMHz = 2000000; // 2000.0 Hz
+
+    int32_t mHz =
+        static_cast<int32_t>(clampf(currentHz, kLfoFreqMinHz, kLfoFreqMaxHz) * 1000.0f + 0.5f);
+    int32_t acc = static_cast<int32_t>(accum);
+    if ((ticks > 0 && acc < 0) || (ticks < 0 && acc > 0)) {
+        acc = 0;
+    }
+    acc += ticks;
+    const int32_t steps = acc / kDetentThreshold;
+    if (steps == 0) {
+        if ((mHz <= kMinMHz && acc < 0) || (mHz >= kMaxMHz && acc > 0)) {
+            acc = 0;
+        }
+        accum = static_cast<AccumInt>(acc);
+        return clampf(currentHz, kLfoFreqMinHz, kLfoFreqMaxHz);
+    }
+    acc -= steps * kDetentThreshold;
+    const int32_t dir = (steps > 0) ? 1 : -1;
+    const int32_t count = (steps > 0) ? steps : -steps;
+    for (int32_t i = 0; i < count; ++i) {
+        const int32_t step = lfoRateStepMilliHz(mHz, dir, rate);
+        if (dir > 0) {
+            mHz = ((mHz / step) + 1) * step;
+            if (mHz >= kMaxMHz) {
+                mHz = kMaxMHz;
+                if (acc > 0) {
+                    acc = 0;
+                }
+                break;
+            }
+        } else {
+            const int32_t rem = mHz % step;
+            mHz = (rem == 0) ? (mHz - step) : (mHz - rem);
+            if (mHz <= kMinMHz) {
+                mHz = kMinMHz;
+                if (acc < 0) {
+                    acc = 0;
+                }
+                break;
+            }
+        }
+    }
+    accum = static_cast<AccumInt>(acc);
+    return clampf(static_cast<float>(mHz) * 0.001f, kLfoFreqMinHz, kLfoFreqMaxHz);
 }
 
 inline float adjustLinear01(float current, int32_t ticks, KnobRate rate, float lo = 0.0f,
@@ -174,7 +318,8 @@ inline void applyVoiceFilterKnobDelta(VoiceParams& vp, uint8_t knobIdx, int32_t 
 
 template <typename AccumInt>
 inline void applyVoiceLfoKnobDelta(VoiceParams& vp, size_t subIdx, uint8_t knobIdx, int32_t ticks,
-                                   KnobRate rate, AccumInt& targetTickAccum) noexcept {
+                                   KnobRate rate, AccumInt& targetTickAccum,
+                                   AccumInt& rateTickAccum) noexcept {
     if (knobIdx == 0u) {
         LfoTarget& tgtRef = lfoSlotTargetRef(vp, subIdx);
         const int32_t maxTgt =
@@ -185,7 +330,8 @@ inline void applyVoiceLfoKnobDelta(VoiceParams& vp, size_t subIdx, uint8_t knobI
         lfoSlotShapeRef(vp, subIdx) =
             adjustLinear01(lfoSlotShape(vp, subIdx), ticks, rate, 0.0f, 1.0f);
     } else if (knobIdx == 2u) {
-        lfoSlotRateHzRef(vp, subIdx) = adjustLfoRate(lfoSlotRateHz(vp, subIdx), ticks, rate);
+        lfoSlotRateHzRef(vp, subIdx) =
+            adjustLfoRate(lfoSlotRateHz(vp, subIdx), ticks, rate, rateTickAccum);
     } else {
         lfoSlotDepthRef(vp, subIdx) =
             adjustLinear01(lfoSlotDepth(vp, subIdx), ticks, rate, 0.0f, 1.0f);

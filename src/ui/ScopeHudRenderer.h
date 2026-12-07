@@ -9,6 +9,7 @@
 #include "ui/HudGraphs.h"
 #include "ui/HudHeader.h"
 #include "ui/HudKeybedView.h"
+#include "ui/HudMidiSeqView.h"
 #include "ui/HudSceneView.h"
 #include "ui/ScopeTraceEngine.h"
 
@@ -78,6 +79,7 @@ class ScopeHudRenderer {
     HudAmpGraph ampGraph_{};
     HudGlobalViews globalViews_{};
     HudKeybedView keybedView_{};
+    HudMidiSeqView midiSeqView_{};
     HudSceneView sceneView_{};
 
     mutable std::array<uint16_t, kDisplayWidth * kSubStripRows> stripLinScratch_{};

@@ -34,6 +34,8 @@ class MidiClockTracker {
         tapWrite_ = 0u;
         tapCount_ = 0u;
         resetSeq_ = 0u;
+        clockTickMod96_ = 95u;
+        clockTickSeq_ = 0u;
         running_ = true;
         hasPrevTick_ = false;
         hasEstimate_ = false;
@@ -72,6 +74,7 @@ class MidiClockTracker {
             hasPrevTick_ = false;
             hasEstimate_ = false;
             residual100Us_ = 0.0f;
+            clockTickMod96_ = 95u; // Next 0xF8 lands exactly on tick 0 (Beat 1)
             running_ = true;
             silenceSec_ = 0.0f;
             if (mode == ClockSyncMode::Auto) {
@@ -98,10 +101,14 @@ class MidiClockTracker {
             return false;
         }
 
-        // 0xF8 Timing Clock (24 pulses per quarter note)
+        // 0xF8 Timing Clock (24 pulses per quarter note, 96 pulses per 4/4 bar)
         const bool useExtTs = (msgTimestampSec >= 0.0f);
         silenceSec_ = 0.0f;
         running_ = true;
+        clockTickMod96_ = static_cast<uint8_t>((clockTickMod96_ + 1u) % 96u);
+        if (mode == ClockSyncMode::Auto) {
+            ++clockTickSeq_;
+        }
 
         const float prevBpm = bpm(mode);
         const bool prevSync = isExternalSynced(mode);
@@ -187,6 +194,8 @@ class MidiClockTracker {
     bool onTapTempo(ClockSyncMode mode) noexcept {
         if (isExternalSynced(mode)) {
             ++resetSeq_;
+            clockTickMod96_ = 0u;
+            ++clockTickSeq_;
             sinceLastTapSec_ = 0.0f;
             tapCount_ = 0u;
             tapWrite_ = 0u;
@@ -239,6 +248,10 @@ class MidiClockTracker {
     }
 
     uint8_t resetSeq() const noexcept { return resetSeq_; }
+    float clockPhase01() const noexcept {
+        return static_cast<float>(clockTickMod96_) * (1.0f / 96.0f);
+    }
+    uint16_t clockTickSeq() const noexcept { return clockTickSeq_; }
 
   private:
     static constexpr size_t kMaxIntervals = 24u; // 24 intervals = 1 full quarter-note beat
@@ -261,6 +274,8 @@ class MidiClockTracker {
     uint8_t tapWrite_ = 0u;
     uint8_t tapCount_ = 0u;
     uint8_t resetSeq_ = 0u;
+    uint8_t clockTickMod96_ = 95u;
+    uint16_t clockTickSeq_ = 0u;
     bool running_ = true;
     bool hasPrevTick_ = false;
     bool hasEstimate_ = false;

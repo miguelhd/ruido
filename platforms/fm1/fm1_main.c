@@ -307,8 +307,10 @@ static void poll_midi_clock(void) {
     while ((src = midi_get(&st, &d1, &d2)) != 0) {
         if (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu) {
             ruido_fm1_on_midi_rt(st);
-        } else if (src == 1 && st == 0xBFu) {
+        } else if (src == 1 && st == 0xBFu && (g_diag_unlock_step != 0u || d1 == 119u)) {
             handle_usb_diag_cc(d1, d2);
+        } else if (st >= 0x80u && st < 0xF0u) {
+            ruido_fm1_on_midi_msg(st, d1, d2);
         }
     }
 }

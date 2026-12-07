@@ -152,7 +152,7 @@ void stepAndComputePanelLeds(float dtSec, const LedInputContext& ctx, LedSmoothS
 
     const bool nonHomePageOpen = ctx.hud.fxPageOpen || ctx.hud.selPageOpen || ctx.hud.lfoPageOpen ||
                                  ctx.hud.editPageOpen || ctx.hud.panPageOpen ||
-                                 ctx.hud.configPageOpen || ctx.hud.saveArmed;
+                                 ctx.hud.configPageOpen || ctx.hud.seqPageOpen || ctx.hud.saveArmed;
     outLeds.buttonLeds[static_cast<size_t>(ButtonId::Home)] = nonHomePageOpen ? 0.15f : 1.0f;
     if (ctx.hud.saveArmed) {
         outLeds.buttonLeds[static_cast<size_t>(ButtonId::Save)] =
@@ -165,6 +165,18 @@ void stepAndComputePanelLeds(float dtSec, const LedInputContext& ctx, LedSmoothS
     }
     outLeds.buttonLeds[static_cast<size_t>(ButtonId::GloRight)] =
         ctx.hud.configPageOpen ? 1.0f : 0.15f;
+
+    // SEQ button (MIDI Note Monitor & Config): 100% open; 0% sleeping dark when standalone/unused;
+    // wakes to 15% + crisp MIDI note/clock pulse once MIDI traffic arrives or a MIDI mode is active
+    if (ctx.hud.seqPageOpen) {
+        outLeds.buttonLeds[static_cast<size_t>(ButtonId::Seq)] = 1.0f;
+    } else if (isMidiSeqActive(ctx.hud)) {
+        const float pulse01 = static_cast<float>(ctx.hud.midiPulseQ8) * (1.0f / 255.0f);
+        outLeds.buttonLeds[static_cast<size_t>(ButtonId::Seq)] =
+            clampf(0.15f + 0.55f * pulse01, 0.15f, 0.70f);
+    } else {
+        outLeds.buttonLeds[static_cast<size_t>(ButtonId::Seq)] = 0.0f;
+    }
 
     // FX button (MS-20 Dual Filter Page): 100% open, 15% parked rest, 21%..37% tertiary breathing
     // when closed (matched 1-to-1 with HOME per-osc FX modulator dots)

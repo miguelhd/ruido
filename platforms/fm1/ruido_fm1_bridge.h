@@ -157,6 +157,9 @@ uint32_t ruido_fm1_usb_feed(const int32_t* in_lr_q15, uint32_t num_in_frames, ui
  * stamped with sub-microsecond 24 MHz `TIMER4` hardware time. */
 void ruido_fm1_on_midi_rt(uint8_t status_byte);
 
+/* Route MIDI 1.0 Channel Voice messages (Note On/Off, Aftertouch, CC, Pitch Bend) to Core 0. */
+void ruido_fm1_on_midi_msg(uint8_t status_byte, uint8_t data1, uint8_t data2);
+
 /* Advance controller state, ingest scope ring, update LED targets, and prepare 240x240 curves. */
 void ruido_fm1_tick_and_prepare_ms(uint32_t elapsed_ms);
 

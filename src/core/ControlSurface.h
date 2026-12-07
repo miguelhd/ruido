@@ -108,7 +108,8 @@ enum class KnobBankMode : uint8_t {
     Panning = 5,
     Lfo = 6,
     GlobalFilter = 7,
-    None = 8
+    None = 8,
+    MidiSeq = 9
 };
 
 // Encoder sweep rate selected via OCT- (Fine) and OCT+ (Coarse: ~1.3 turns full sweep)
@@ -220,7 +221,8 @@ enum class HudMode : uint8_t {
     MasterTempo = 22,   // SHIFT + ALGORITHM / TAP TEMPO Master Tempo control
     KeyHold = 23,       // MONO switch Key Hold latch / release toast
     ShiftMap = 24,      // Universal Full-Chassis SHIFT Map overlay while 11th key is held
-    Count = 25
+    MidiSeq = 25,       // Latching SEQ MIDI note monitor & configuration page (ButtonId::Seq)
+    Count = 26
 };
 
 // Active momentary punch-in family displayed in the top header during HudMode::KeyboardPlay
@@ -407,15 +409,22 @@ struct HudState {
     SavePageMode savePageMode = SavePageMode::Store; // Active SAVE page (STORE / INIT / DELETE)
     bool snapshotDirty = false;                      // True when knobs diverged from recalled scene
     SnapshotToastKind snapshotToast = SnapshotToastKind::None; // Result toast after SAVE/INIT/DEL
-    bool snapshotGliding = false; // True while actively gliding/morphing into a snapshot
-    bool freqPageOpen = false;    // Latching Frequency HUD toggle state (ButtonId::Home)
-    bool fxPageOpen = false;      // Latching MS-20 Filter page state (ButtonId::Fx)
-    bool panPageOpen = false;     // Latching EDIT Stereo Panning sub-page state (ButtonId::Edit)
-    bool lfoPageOpen = false;     // Latching LFO page state (ButtonId::Lfo)
-    bool editPageOpen = false;    // Latching EDIT Channel Mix sub-page state (ButtonId::Edit)
-    bool configPageOpen = false;  // Latching GLOBAL CONFIG menu (ButtonId::GloRight)
-    bool selPageOpen = false;     // Latching KEYBOARD MODEL status & guidance page (ButtonId::Sel)
-    uint8_t selWakeSeq = 0u;      // Incremented on SEL open or SELECT/ALGORITHM knob interaction
+    bool snapshotGliding = false;  // True while actively gliding/morphing into a snapshot
+    bool freqPageOpen = false;     // Latching Frequency HUD toggle state (ButtonId::Home)
+    bool fxPageOpen = false;       // Latching MS-20 Filter page state (ButtonId::Fx)
+    bool panPageOpen = false;      // Latching EDIT Stereo Panning sub-page state (ButtonId::Edit)
+    bool lfoPageOpen = false;      // Latching LFO page state (ButtonId::Lfo)
+    bool editPageOpen = false;     // Latching EDIT Channel Mix sub-page state (ButtonId::Edit)
+    bool configPageOpen = false;   // Latching GLOBAL CONFIG menu (ButtonId::GloRight)
+    bool selPageOpen = false;      // Latching KEYBOARD MODEL status & guidance page (ButtonId::Sel)
+    bool seqPageOpen = false;      // Latching MIDI / SEQ monitor & settings page (ButtonId::Seq)
+    bool midiActivitySeen = false; // True once any TRS/USB MIDI byte arrives in this session
+    uint8_t midiPulseQ8 = 0u;      // [0..255] brief SEQ LED pulse on incoming MIDI notes/clock
+    std::array<int8_t, kNumOscillators> midiVoiceNote{-1, -1, -1, -1};
+    std::array<uint8_t, kNumOscillators> midiVoiceVel7{0u, 0u, 0u, 0u};
+    std::array<uint8_t, kNumOscillators> midiVoiceStrikeSeq{0u, 0u, 0u, 0u};
+    uint8_t midiVoiceHeldMask = 0u;
+    uint8_t selWakeSeq = 0u; // Incremented on SEL open or SELECT/ALGORITHM knob interaction
     ScopeTimebase scopeTimebase = ScopeTimebase::Auto; // CRT horizontal timebase (idle SELECT)
     uint8_t phantomPinSeq = 0u;   // Incremented when an unconnected switch (ENV/ARP/SEQ/REC) fires
     uint8_t phantomPinIndex = 0u; // 0 = ENV, 1 = ARP, 2 = SEQ, 3 = REC
@@ -430,7 +439,7 @@ constexpr bool hasSnapshotResultToast(const HudState& hud) noexcept {
 
 constexpr bool hasNonHomePageOpen(const HudState& hud) noexcept {
     return hud.fxPageOpen || hud.panPageOpen || hud.lfoPageOpen || hud.editPageOpen ||
-           hud.configPageOpen || hud.selPageOpen;
+           hud.configPageOpen || hud.selPageOpen || hud.seqPageOpen;
 }
 
 constexpr bool hasPinnedPageOpen(const HudState& hud) noexcept {
@@ -445,6 +454,10 @@ constexpr uint8_t effectiveFocusedColumnMask(const HudState& hud) noexcept {
 
 constexpr bool isHudColumnFocused(const HudState& hud, size_t col) noexcept {
     return col < kNumOscillators && ((effectiveFocusedColumnMask(hud) >> col) & 1u) != 0u;
+}
+
+constexpr bool isMidiSeqActive(const HudState& hud) noexcept {
+    return hud.midiActivitySeen || (hud.config.midiNoteMode != MidiNoteMode::Off);
 }
 
 constexpr uint8_t resolveFilterViewVoice(const HudState& hud) noexcept {

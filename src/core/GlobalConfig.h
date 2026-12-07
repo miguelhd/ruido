@@ -28,6 +28,23 @@ enum class MidiTransportMode : uint8_t {
     RunStop = 2,   // 0xFA/0xFB starts audio output (masterRun=true); 0xFC stops audio output
 };
 
+// Modular external MIDI Note & Trigger routing (TRS MIDI In, USB-C MIDI, and BLE-MIDI).
+enum class MidiNoteMode : uint8_t {
+    Off = 0,        // Ignore MIDI notes (pure drone; Clock & Transport still work)
+    FourChGate = 1, // 4-track multi-timbral LPG: CH N..N+3 -> OSC 1..4 independently
+    ChordDrone = 2, // Transpose KNOB 1-4 interval cluster continuously (voices stay droning)
+    ChordGate = 3,  // Transpose KNOB 1-4 interval cluster gated together through LPG
+    PolyHocket = 4, // 4-voice polyphonic + round-robin hocketing (OSC 1->2->3->4) through LPG
+    PingVoices = 5, // 4-voice trigger/drum LPG strike (note % 4 -> OSC 1..4, keeps KNOB 1-4 Hz)
+    Count = 6,
+};
+
+inline constexpr uint8_t kNumMidiNoteModes = static_cast<uint8_t>(MidiNoteMode::Count);
+
+inline constexpr std::array<const char*, kNumMidiNoteModes> kMidiNoteModeLabels = {
+    "OFF", "4-CH GATE", "CHORD DRONE", "CHORD GATE", "POLY HOCKET", "PING 1-4",
+};
+
 // Finger force needed to sweep the analog carbon-pill keys from feather touch to 100% pressure.
 // `Medium` is the hardware-calibrated default; lighter settings reach full pressure sooner.
 enum class PressureTouch : uint8_t {
@@ -68,7 +85,32 @@ constexpr bool isResetDoneSubView(ConfigSubView v) noexcept {
     return v == ConfigSubView::FactoryResetDone || v == ConfigSubView::CleanInitDone;
 }
 
-// Scalable descriptor IDs for the right-panel GLO vertical GLOBAL CONFIG list menu.
+inline constexpr uint8_t kDefaultMidiLpgDecayCc72 = 57u; // ~120 ms organic vactrol tail
+inline constexpr float kMinMidiLpgDecaySec = 0.015f;
+inline constexpr float kMaxMidiLpgDecaySec = 1.50f;
+
+inline float midiLpgDecayCc72ToSec(uint8_t value) noexcept {
+    // 15 ms (val 0) -> ~120 ms (val 57) -> 1500 ms (val 127), logarithmic vactrol curve
+    const float u = static_cast<float>(value & 0x7Fu) * (1.0f / 127.0f);
+    constexpr float kSpanOct = cxLog2Pos(kMaxMidiLpgDecaySec / kMinMidiLpgDecaySec);
+    return clampf(kMinMidiLpgDecaySec * fastExp2(u * kSpanOct), kMinMidiLpgDecaySec,
+                  kMaxMidiLpgDecaySec);
+}
+
+constexpr const char* midiTransportShortLabel(MidiTransportMode mode) noexcept {
+    switch (mode) {
+    case MidiTransportMode::Off:
+        return "OFF";
+    case MidiTransportMode::PhaseOnly:
+        return "BEAT 1";
+    case MidiTransportMode::RunStop:
+        return "SYNC";
+    }
+    return "OFF";
+}
+
+// Scalable descriptor IDs for the right-panel GLO vertical GLOBAL CONFIG list menu (9 rows:
+// keeps MIDI Clock, Run/Stop, and Channel discoverable in GLO while synced 1-to-1 with SEQ).
 enum class ConfigItemId : uint8_t {
     OutputRouting = 0,
     PressureTouch = 1,
@@ -94,11 +136,13 @@ inline constexpr std::array<const char*, 17> kMidiChannelLabels = {
 };
 
 struct GlobalConfigState {
-    KeySwitchMode muteMode = KeySwitchMode::Momentary;
+    KeySwitchMode muteMode = KeySwitchMode::Latching;
     KeySwitchMode snapMode = KeySwitchMode::Latching;
     ClockSyncMode clockSync = ClockSyncMode::Auto;
     MidiTransportMode midiTransport = MidiTransportMode::Off;
     uint8_t midiChannel = 0u; // 0 = OMNI, 1..16 = MIDI Channel 1..16
+    MidiNoteMode midiNoteMode = MidiNoteMode::Off;
+    uint8_t midiLpgDecayCc72 = kDefaultMidiLpgDecayCc72; // 0..127 -> 15 ms..1.5 s vactrol tail
     PressureTouch pressureTouch = PressureTouch::Medium;
 };
 
@@ -122,14 +166,14 @@ constexpr const char* globalConfigItemLabel(ConfigItemId id) noexcept {
         return "Mute Mode";
     case ConfigItemId::SnapMode:
         return "Scene Mode";
+    case ConfigItemId::PressureTouch:
+        return "Key Sensitivity";
     case ConfigItemId::ClockSync:
         return "MIDI Clock In";
     case ConfigItemId::MidiTransport:
-        return "MIDI Transport In";
+        return "MIDI Run/Stop";
     case ConfigItemId::MidiChannel:
         return "MIDI Channel In";
-    case ConfigItemId::PressureTouch:
-        return "Key Sensitivity";
     case ConfigItemId::FactoryReset:
         return "Factory Reset";
     case ConfigItemId::Credits:
@@ -170,19 +214,17 @@ constexpr int32_t globalConfigGetIndex(ConfigItemId id, const GlobalConfigState&
         return (config.muteMode == KeySwitchMode::Latching) ? 1 : 0;
     case ConfigItemId::SnapMode:
         return (config.snapMode == KeySwitchMode::Latching) ? 1 : 0;
-    case ConfigItemId::ClockSync:
-        return (config.clockSync == ClockSyncMode::Auto) ? 1 : 0;
-    case ConfigItemId::MidiTransport: {
-        const auto raw = static_cast<uint8_t>(config.midiTransport);
-        return (raw <= 2u) ? static_cast<int32_t>(raw) : 0;
-    }
-    case ConfigItemId::MidiChannel:
-        return (config.midiChannel <= 16u) ? static_cast<int32_t>(config.midiChannel) : 0;
     case ConfigItemId::PressureTouch: {
         const auto raw = static_cast<uint8_t>(config.pressureTouch);
         return (raw < kNumPressureTouchLevels) ? static_cast<int32_t>(raw)
                                                : static_cast<int32_t>(PressureTouch::Medium);
     }
+    case ConfigItemId::ClockSync:
+        return (config.clockSync == ClockSyncMode::Internal) ? 0 : 1;
+    case ConfigItemId::MidiTransport:
+        return static_cast<int32_t>(config.midiTransport);
+    case ConfigItemId::MidiChannel:
+        return static_cast<int32_t>((config.midiChannel <= 16u) ? config.midiChannel : 0u);
     case ConfigItemId::FactoryReset:
     case ConfigItemId::Credits:
     case ConfigItemId::Count:
@@ -212,6 +254,14 @@ inline bool globalConfigSetIndex(ConfigItemId id, int32_t idx, GlobalConfigState
         config.snapMode = next;
         return changed;
     }
+    case ConfigItemId::PressureTouch: {
+        const int32_t maxIdx = static_cast<int32_t>(kNumPressureTouchLevels) - 1;
+        const auto next =
+            static_cast<PressureTouch>((idx <= 0) ? 0 : ((idx > maxIdx) ? maxIdx : idx));
+        const bool changed = (config.pressureTouch != next);
+        config.pressureTouch = next;
+        return changed;
+    }
     case ConfigItemId::ClockSync: {
         const ClockSyncMode next = (idx > 0) ? ClockSyncMode::Auto : ClockSyncMode::Internal;
         const bool changed = (config.clockSync != next);
@@ -219,8 +269,9 @@ inline bool globalConfigSetIndex(ConfigItemId id, int32_t idx, GlobalConfigState
         return changed;
     }
     case ConfigItemId::MidiTransport: {
-        const int32_t clamped = (idx <= 0) ? 0 : ((idx >= 2) ? 2 : idx);
-        const auto next = static_cast<MidiTransportMode>(clamped);
+        const MidiTransportMode next = (idx <= 0)   ? MidiTransportMode::Off
+                                       : (idx == 1) ? MidiTransportMode::PhaseOnly
+                                                    : MidiTransportMode::RunStop;
         const bool changed = (config.midiTransport != next);
         config.midiTransport = next;
         return changed;
@@ -229,14 +280,6 @@ inline bool globalConfigSetIndex(ConfigItemId id, int32_t idx, GlobalConfigState
         const auto next = static_cast<uint8_t>((idx <= 0) ? 0 : ((idx > 16) ? 16 : idx));
         const bool changed = (config.midiChannel != next);
         config.midiChannel = next;
-        return changed;
-    }
-    case ConfigItemId::PressureTouch: {
-        const int32_t maxIdx = static_cast<int32_t>(kNumPressureTouchLevels) - 1;
-        const auto next =
-            static_cast<PressureTouch>((idx <= 0) ? 0 : ((idx > maxIdx) ? maxIdx : idx));
-        const bool changed = (config.pressureTouch != next);
-        config.pressureTouch = next;
         return changed;
     }
     case ConfigItemId::FactoryReset:
@@ -256,25 +299,19 @@ constexpr const char* globalConfigValueLabel(ConfigItemId id, const GlobalConfig
         return (config.muteMode == KeySwitchMode::Latching) ? "LATCHING" : "MOMENTARY";
     case ConfigItemId::SnapMode:
         return (config.snapMode == KeySwitchMode::Latching) ? "LATCHING" : "MOMENTARY";
-    case ConfigItemId::ClockSync:
-        return (config.clockSync == ClockSyncMode::Internal) ? "OFF" : "AUTO";
-    case ConfigItemId::MidiTransport:
-        switch (config.midiTransport) {
-        case MidiTransportMode::Off:
-            return "OFF";
-        case MidiTransportMode::PhaseOnly:
-            return "PHASE";
-        case MidiTransportMode::RunStop:
-            return "RUN/STOP";
-        }
-        return "OFF";
-    case ConfigItemId::MidiChannel:
-        return kMidiChannelLabels[(config.midiChannel <= 16u) ? config.midiChannel : 0u];
     case ConfigItemId::PressureTouch: {
         const auto raw = static_cast<uint8_t>(config.pressureTouch);
         return kPressureTouchLabels[(raw < kNumPressureTouchLevels)
                                         ? raw
                                         : static_cast<uint8_t>(PressureTouch::Medium)];
+    }
+    case ConfigItemId::ClockSync:
+        return (config.clockSync == ClockSyncMode::Internal) ? "OFF" : "AUTO";
+    case ConfigItemId::MidiTransport:
+        return midiTransportShortLabel(config.midiTransport);
+    case ConfigItemId::MidiChannel: {
+        const uint8_t ch = (config.midiChannel <= 16u) ? config.midiChannel : 0u;
+        return kMidiChannelLabels[ch];
     }
     case ConfigItemId::FactoryReset:
         return "RESET >";
@@ -312,7 +349,8 @@ struct DeviceSettingsBlob {
     uint16_t internalBpmTenths = 1200u;
     uint8_t midiChannel = 0u;
     uint8_t pressureTouchPlus1 = 0u; // 0 = legacy blob (Medium), 1..5 = PressureTouch + 1
-    std::array<uint8_t, 2> reserved{0u, 0u};
+    uint8_t midiNoteMode = 0u;       // 0 = Off (legacy default), 1..5 = MidiNoteMode
+    uint8_t midiLpgDecayPlus1 = 0u;  // 0 = legacy default (57), 1..128 = midiLpgDecayCc72 + 1
 };
 static_assert(sizeof(DeviceSettingsBlob) == 16u, "DeviceSettingsBlob must be 16 bytes");
 static_assert(__is_trivially_copyable(DeviceSettingsBlob),
@@ -358,6 +396,9 @@ inline DeviceSettingsBlob encodeDeviceSettings(const GlobalConfigState& config,
         ((rawTouch < kNumPressureTouchLevels) ? rawTouch
                                               : static_cast<uint8_t>(PressureTouch::Medium)) +
         1u);
+    const auto rawNoteMode = static_cast<uint8_t>(config.midiNoteMode);
+    blob.midiNoteMode = (rawNoteMode < kNumMidiNoteModes) ? rawNoteMode : 0u;
+    blob.midiLpgDecayPlus1 = static_cast<uint8_t>((config.midiLpgDecayCc72 & 0x7Fu) + 1u);
     const auto* payload = reinterpret_cast<const uint8_t*>(&blob) + sizeof(uint32_t);
     blob.crc32 = computeCrc32Bytes(payload, sizeof(DeviceSettingsBlob) - sizeof(uint32_t));
     return blob;
@@ -398,6 +439,12 @@ inline bool decodeDeviceSettings(const DeviceSettingsBlob& blob, GlobalConfigSta
         (blob.pressureTouchPlus1 >= 1u && blob.pressureTouchPlus1 <= kNumPressureTouchLevels)
             ? static_cast<PressureTouch>(blob.pressureTouchPlus1 - 1u)
             : PressureTouch::Medium;
+    outConfig.midiNoteMode = (blob.midiNoteMode < kNumMidiNoteModes)
+                                 ? static_cast<MidiNoteMode>(blob.midiNoteMode)
+                                 : MidiNoteMode::Off;
+    outConfig.midiLpgDecayCc72 = (blob.midiLpgDecayPlus1 >= 1u && blob.midiLpgDecayPlus1 <= 128u)
+                                     ? static_cast<uint8_t>(blob.midiLpgDecayPlus1 - 1u)
+                                     : kDefaultMidiLpgDecayCc72;
     if (outInternalBpm != nullptr) {
         *outInternalBpm = (blob.internalBpmTenths == 0u)
                               ? kDefaultClockBpm

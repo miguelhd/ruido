@@ -37,6 +37,18 @@ class KeyboardEngine {
         return (heldBlackMask_ & static_cast<uint16_t>(1u << kShiftBlackKeyIdx)) != 0u;
     }
     bool isKeyHoldLatched() const noexcept { return holdActive_; }
+    bool isLatchMuted(uint8_t voiceIdx) const noexcept {
+        return voiceIdx < kNumOscillators && config_.muteMode == KeySwitchMode::Latching &&
+               ((latch_.muteMask & static_cast<uint8_t>(1u << voiceIdx)) != 0u);
+    }
+    bool unmuteLatchedVoice(uint8_t voiceIdx) noexcept {
+        if (!isLatchMuted(voiceIdx)) {
+            return false;
+        }
+        latch_.muteMask &= static_cast<uint8_t>(~(1u << voiceIdx));
+        latch_.preSoloValid = false;
+        return true;
+    }
     uint8_t modeWipeQ8() const noexcept {
         return static_cast<uint8_t>(clampf(wipePhase_, 0.0f, 1.0f) * 255.0f + 0.5f);
     }

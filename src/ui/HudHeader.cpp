@@ -183,9 +183,9 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
             size_t lp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
             appendUInt(out.leftSuffix, lp, sizeof(out.leftSuffix), static_cast<uint32_t>(kv + 1u));
             const float pitchMul = computeVoicePitchRatio(control.voicePressure[kv], hdrPitchMode);
-            const float liveHz =
-                computeLiveVoicePitchHz(control.voices[kv], lfoOutput[lfoBankIndex(kv, 0u)],
-                                        lfoOutput[lfoBankIndex(kv, 1u)]);
+            const float liveHz = computeLiveVoicePitchHz(
+                control.voices[kv], lfoOutput[lfoBankIndex(kv, 0u)],
+                lfoOutput[lfoBankIndex(kv, 1u)], control.midi.voiceFreqHz[kv]);
             voiceLiveHz = liveHz * pitchMul;
             appendPrecisionHz(out.rightText, 0u, sizeof(out.rightText), voiceLiveHz);
         }
@@ -401,6 +401,23 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
                        static_cast<uint32_t>(kNumGlobalConfigItems));
             break;
         }
+        }
+        break;
+    }
+    case HudMode::MidiSeq: {
+        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "MIDI");
+        const auto mIdx = static_cast<uint8_t>(hud.config.midiNoteMode);
+        size_t sp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " ");
+        appendStr(out.leftSuffix, sp, sizeof(out.leftSuffix),
+                  kMidiNoteModeLabels[(mIdx < kNumMidiNoteModes) ? mIdx : 0u]);
+        if (hud.midiClockSynced) {
+            formatClockBpm(out.rightText, sizeof(out.rightText), hud.effectiveClockBpm, true,
+                           false);
+        } else if (hud.midiActivitySeen) {
+            formatClockBpm(out.rightText, sizeof(out.rightText), hud.effectiveClockBpm, false,
+                           false);
+        } else {
+            appendStr(out.rightText, 0u, sizeof(out.rightText), "NO SIGNAL");
         }
         break;
     }
