@@ -27,8 +27,8 @@ Ruido runs **4 identical mono voices** (`Osc 1-4`) mixed in stereo through a non
 ### Per-Oscillator Parameters (`Osc 1-4`)
 - **Frequency (`0.05 Hz - 20,000 Hz`):** Continuous range from sub-audio pulses (`20 s` cycles) to `20 kHz` with linear, non-accelerated encoder scaling:
   - *`FINE` (`Hold OCT-`):* `~0.66 cents/step` (`~63 cents/turn`) for fine pitch and interval tuning.
-  - *`STANDARD` (Default):* `~3.7 octaves/turn`.
-  - *`COARSE` (`Hold OCT+`):* Full `0.05 Hz - 20 kHz` range in `~2` turns.
+  - *`STANDARD` (Default):* `~2.7 octaves/turn`.
+  - *`COARSE` (`Hold OCT+`):* Full `0.05 Hz - 20 kHz` range in `~1.35` turns.
 - **Pulse Duty (`HOME -> DUTY`, `5-95%`):** Continuous pulse-width control (`50%` square default) with constant fundamental pitch across the range.
 - **Thermal Pitch Drift (`HOME -> DRIFT`, `0-100%`):** Per-oscillator `1/f` pitch drift (`0%` = `LOCKED`, `10%` default, `100%` = `~±120 cents`).
 - **Dual Sallen-Key Filter (`FX`, `2.0 Hz - 28,000 Hz`):** Series `12 dB/oct` High-Pass into `12 dB/oct` Low-Pass per voice:

@@ -66,5 +66,4 @@ Each milestone has a strict verification gate before advancing to the next phase
 
 ## Post-Launch (`v1.x+`): Expanded MIDI & Wireless
 - [ ] **MIDI Program Change & Expanded CC Map:** Hands-free `SCENE 1–4` morph recall via Program Change (`0–3`) and an expanded fixed CC map across oscillator pitches, dual MS-20 filters, dual LFOs, and overdrive.
-- [ ] **USB-C / BLE-MIDI Clock Out:** Optional `24 PPQN` MIDI Clock Out over bidirectional USB-C (and BLE-MIDI if added; physical 3.5 mm TRS jack is IN-only on the FM-1 PCB).
 - [ ] **Onboard `AC791N` BLE-MIDI Peripheral GATT (`03B80E5A-...`) & Radio Control:** Optional wireless Bluetooth LE MIDI peripheral service paired with a `BLE MIDI` (`ON` / `OFF`) radio toggle in `GLOBAL CONFIG` for battery and RF hygiene.
