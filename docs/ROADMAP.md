@@ -57,9 +57,14 @@ Each milestone has a strict verification gate before advancing to the next phase
 
 ---
 
-## Next / Post-Launch (`v0.9.x – v1.x`): Polish, Performance Looper & Expanded MIDI
-- [ ] **UI Consistency & Hardware Polish (`v0.9.1`, in progress on `v0.9.1` branch):** Unify `SAVE SCENE` / `SAVED` scene manager wording with the faceplate `SAVE` button, plus any refinements from physical FM-1 testing of `v0.9.0`.
-- [ ] **27-Key Performance Gesture Looper (`REC`):** Record and loop raw 27-key gate and carbon-pill pressure gestures on `Core 0`, with independent stackable loops across `LIVE MIXER`, `CIRCUIT LAB`, and `RHYTHM LAB`.
+## Milestone 6: `v1.0.0` — Performance Gesture Looper (`REC`), Polish & Sign-Off
+- [ ] **UI Consistency & `v0.9.1` Polish (`v0.9.1` branch):** Unify `SAVE SCENE` / `SAVED` scene manager wording with the faceplate `SAVE` button, plus any refinements from physical FM-1 testing of `v0.9.0`.
+- [ ] **Performance Gesture Looper (`REC`):** Minimal, stateless `Core 0` gesture looper recording and looping live pressure gestures from the 20 left-bay performance pads (and optionally `MUTE 1–4`) across `LIVE MIXER`, `CIRCUIT LAB`, and `RHYTHM LAB`, with smooth loop-seam handling, clean `LATCH` / `SHIFT` / `PLAY-STOP` rules, and legible keybed LED playback feedback.
+- [ ] **`v1.0.0` Hardware Soak & Documentation Parity:** Long-run physical FM-1 stability check (NVS power-cycle persistence, USB-C DAW audio/MIDI, TRS MIDI, `Hold OCT-` rescue) and full User Guide (`noisexrecords.com/ruido`) + repository docs alignment.
+
+---
+
+## Post-Launch (`v1.x+`): Expanded MIDI & Wireless
 - [ ] **MIDI Program Change & Expanded CC Map:** Hands-free `SCENE 1–4` morph recall via Program Change (`0–3`) and an expanded fixed CC map across oscillator pitches, dual MS-20 filters, dual LFOs, and overdrive.
 - [ ] **USB-C / BLE-MIDI Clock Out:** Optional `24 PPQN` MIDI Clock Out over bidirectional USB-C (and BLE-MIDI if added; physical 3.5 mm TRS jack is IN-only on the FM-1 PCB).
 - [ ] **Onboard `AC791N` BLE-MIDI Peripheral GATT (`03B80E5A-...`) & Radio Control:** Optional wireless Bluetooth LE MIDI peripheral service paired with a `BLE MIDI` (`ON` / `OFF`) radio toggle in `GLOBAL CONFIG` for battery and RF hygiene.
