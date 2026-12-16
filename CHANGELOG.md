@@ -2,16 +2,26 @@
 
 ## v0.9.2 (`FM-1_312`) — 2026-12-16
 
-Adds a random patch generator along with tuning, display, and UI fixes.
+UI cleanup on multi-page headers.
 
-- **Random patch generator (`ARP`):** Tap `ARP` to open `AUTO RUIDO PATCH`, then tap again to generate a new sound. Hold `SHIFT + ARP` to undo back to your original patch.
-- **Whole-number frequency tuning:** Fixed standard knob turns to land on whole-number Hz values, keeping `FINE` and `COARSE` continuous.
-- **Audio-off display dimming:** Active screen visuals now dim cleanly when audio is stopped while keeping headers and menus bright.
-- **UI cleanup:** Clearer titles and guidance across the Save Scene, Keyboard Select, and MIDI screens, and removed redundant page-indicator dots on Save Scene and Keyboard Select.
+- **Removed redundant page-indicator dots:** Removed the 3-dot indicators below the titles on `SAVE SCENE` (`1 / 3` - `3 / 3`) and `SELECT KEYBOARD` (`1 / 3` - `3 / 3`) so both layouts have cleaner vertical spacing alongside the top-right step counter.
 
 User Guide: https://noisexrecords.com/ruido
 
-Questions, ideas, or feedback? Reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
+Questions, ideas, or feedback? Feel free to reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
+
+## v0.9.1 (`FM-1_312`) — 2026-12-16
+
+Adds the `ARP` random patch generator, whole-number standard frequency detents, audio-off visualization dimming, and screen title/label cleanup across `SAVE`, `SEL`, and `SEQ`.
+
+- **Random Patch Generator (`ARP` / `AUTO RUIDO PATCH`):** First tap on `ARP` opens the `AUTO RUIDO PATCH` screen at `ORIGINAL` without altering audio; each subsequent tap while open generates a new random 4-oscillator patch (`#1`, `#2`, ...) with a tumbling 3D polyhedral die graphic and roll history dots. Hold `SHIFT + ARP` while on the screen to step backward through up to 12 rolls back to `ORIGINAL`; tapping `HOME`, switching pages, pressing `SAVE`, or turning any synthesis knob keeps the sound, closes the screen, and clears undo history.
+- **Whole-Number Standard Frequency Tuning (`KNOB 1-4`):** Standard-rate turns on `KNOB 1-4` now step cleanly through whole-number Hz values across `1 Hz - 20,000 Hz` (snapping fractional values onto exact integer Hz stops), while holding `OCT-` (`FINE`) or `OCT+` (`COARSE`) retains continuous sweeps across `0.05 Hz - 20,000 Hz`.
+- **Audio-Off Visualization Dimming (`PLAY/STOP`):** Stopping audio with `PLAY/STOP` now smoothly dims active visualizations across all feature screens (oscilloscope, Filter, LFO, Level, Duty, Drift, Pan, Rail Coupling, active MIDI monitor, and Auto Ruido Patch) while keeping headers, bottom knob strips, instruction footers, `WAITING FOR MIDI`, and utility screens (`GLOBAL CONFIG`, `SELECT KEYBOARD`, `SAVE SCENE`) at full brightness.
+- **Screen Titles, Labels & Guidance Cleanup:** Unified `SAVE` scene manager wording from `STORE SCENE` / `STORED` to `SAVE SCENE` / `SAVED` with dynamic `SAVE SCENE` (`1 / 3`), `DELETE SCENE` (`2 / 3`), and `INIT SCENE` (`3 / 3`) headers and one-line action descriptions (`SAVE CURRENT SOUND TO A SLOT`, `CLEAR A SAVED SCENE SLOT`, `START A SLOT FROM SCRATCH`); renamed the `SEL` header to `SELECT KEYBOARD` (`1 / 3` - `3 / 3`); simplified the idle `SEQ` header from `MIDI OFF` to `MIDI`; and tightened footer guidance across `SAVE` and `SEL`.
+
+User Guide: https://noisexrecords.com/ruido
+
+Questions, ideas, or feedback? Feel free to reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
 
 ## v0.9.0 (`FM-1_312`) — 2026-12-07
 
