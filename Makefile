@@ -56,6 +56,7 @@ UI_SRCS := \
 	src/core/SnapshotCodec.cpp \
 	src/core/SnapshotBank.cpp \
 	src/core/SnapshotMorph.cpp \
+	src/core/AutoPatch.cpp \
 	src/core/ControllerPageNav.cpp \
 	src/core/ControllerEncoder.cpp \
 	src/core/RuidoController.cpp \

@@ -27,7 +27,7 @@ class HudMidiSeqView {
     void update(float dtClamped, const EngineControlState& control, const HudState& hud,
                 float rhythmPhase01) noexcept;
 
-    void compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alpha8,
+    void compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiAlpha8, uint8_t vizAlpha8,
                         const EngineControlState& control, const HudState& hud,
                         CoProcYieldFn coProcYield = nullptr) const noexcept;
 

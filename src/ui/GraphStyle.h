@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/DspMath.h"
+#include "core/HudEnvelope.h"
 #include "ui/MonoCanvas.h"
 
 #include <cstddef>
@@ -47,12 +48,53 @@ inline constexpr float hudColumnCenterXF(size_t col) noexcept {
     return static_cast<float>(hudColumnCenterX(col));
 }
 
+// Cohesive standby visualization floor when audio output is stopped (`!masterRun`)
+inline constexpr float kAudioOffVizGain = 0.36f;
+
+inline float computeAudioVizGain(float audioRunPhase01) noexcept {
+    return kAudioOffVizGain +
+           (1.0f - kAudioOffVizGain) * smoothstep01(clampf(audioRunPhase01, 0.0f, 1.0f));
+}
+
+inline void stepAudioRunPhase(float& phase, bool& primed, bool masterRun, float dtSec,
+                              float dtClamped) noexcept {
+    if (!primed || dtSec <= 0.0f) {
+        phase = masterRun ? 1.0f : 0.0f;
+        primed = true;
+        return;
+    }
+    phase = stepHudFadeLinear(phase, masterRun, dtClamped);
+}
+
 // Shared S-curve sub-view envelope clamped by master HUD opacity
 inline uint8_t resolveSubViewAlpha(float linearPhase, float hudAlpha01,
                                    float& outAlpha01) noexcept {
     const float env01 = smoothstep01(clampf(linearPhase, 0.0f, 1.0f));
     outAlpha01 = (env01 < hudAlpha01) ? env01 : hudAlpha01;
     return static_cast<uint8_t>(outAlpha01 * 255.0f + 0.5f);
+}
+
+// Visualization sub-view envelope modulated by live audio run state (`vizGain01`)
+inline uint8_t resolveVizSubViewAlpha(float linearPhase, float hudAlpha01, float vizGain01,
+                                      float& outAlpha01) noexcept {
+    const float env01 = smoothstep01(clampf(linearPhase, 0.0f, 1.0f));
+    outAlpha01 = ((env01 < hudAlpha01) ? env01 : hudAlpha01) * vizGain01;
+    return static_cast<uint8_t>(outAlpha01 * 255.0f + 0.5f);
+}
+
+inline uint8_t scaleAlpha8(uint8_t alpha8, float gain01) noexcept {
+    return static_cast<uint8_t>(clampf(static_cast<float>(alpha8) * gain01, 0.0f, 255.0f) + 0.5f);
+}
+
+inline float maxGraphEnv5(float a, float b, float c, float d, float e) noexcept {
+    float m = (a > b) ? a : b;
+    if (c > m) {
+        m = c;
+    }
+    if (d > m) {
+        m = d;
+    }
+    return (e > m) ? e : m;
 }
 
 // Canonical edge-to-edge unipolar graph baseline (y = 186, shared by FILTER, PAN, and LEVEL)

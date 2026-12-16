@@ -25,10 +25,10 @@ Ruido runs **4 identical mono voices** (`Osc 1-4`) mixed in stereo through a non
 ```
 
 ### Per-Oscillator Parameters (`Osc 1-4`)
-- **Frequency (`0.05 Hz - 20,000 Hz`):** Continuous range from sub-audio pulses (`20 s` cycles) to `20 kHz` with linear, non-accelerated encoder scaling:
-  - *`FINE` (`Hold OCT-`):* `~0.66 cents/step` (`~63 cents/turn`) for fine pitch and interval tuning.
-  - *`STANDARD` (Default):* `~2.7 octaves/turn`.
-  - *`COARSE` (`Hold OCT+`):* Full `0.05 Hz - 20 kHz` range in `~1.35` turns.
+- **Frequency (`0.05 Hz - 20,000 Hz`):** Sub-audio (`20 s` cycles) through `20 kHz` with linear, non-accelerated encoder scaling:
+  - *`FINE` (`Hold OCT-`):* `~0.66 cents/step` (`~63 cents/turn`) continuous tuning across `0.05 Hz - 20 kHz` for micro-detuning, intervals, and fractional Hz.
+  - *`STANDARD` (Default):* Whole-number Hz detents across `1 Hz - 20 kHz` (`~5.2` turns end-to-end, `1` Hz floor; snaps fractional values onto exact integer Hz stops).
+  - *`COARSE` (`Hold OCT+`):* Full continuous `0.05 Hz - 20 kHz` range in `~1.35` turns.
 - **Pulse Duty (`HOME -> DUTY`, `5-95%`):** Continuous pulse-width control (`50%` square default) with constant fundamental pitch across the range.
 - **Thermal Pitch Drift (`HOME -> DRIFT`, `0-100%`):** Per-oscillator `1/f` pitch drift (`0%` = `LOCKED`, `10%` default, `100%` = `~±120 cents`).
 - **Dual Sallen-Key Filter (`FX`, `2.0 Hz - 28,000 Hz`):** Series `12 dB/oct` High-Pass into `12 dB/oct` Low-Pass per voice:
@@ -72,17 +72,17 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   - **`LFO`:** Selects `LFO A1-B4` (`8` slots).
   - **`EDIT`:** Steps between `LEVEL` and `PAN`.
   - **`SEL`:** Steps across `1/3 LIVE MIXER`, `2/3 CIRCUIT LAB`, and `3/3 RHYTHM LAB`.
-  - **`SAVE`:** Steps across `STORE SCENE`, `DELETE SCENE`, and `INIT SCENE`.
+  - **`SAVE`:** Steps across `SAVE SCENE`, `DELETE SCENE`, and `INIT SCENE`.
   - **`SEQ`:** Steps across MIDI note modes (`OFF`, `4-CH GATE`, `CHORD DRONE`, `CHORD GATE`, `POLY HOCKET`, `PING 1-4`).
   - **`GLOBAL CONFIG`:** Moves the row highlight up and down.
 - **`PRESETS` (Encoder):** Continuous `360°` circular morph across `Scene 1-4` (`1 -> 2 -> 3 -> 4 -> 1`), lighting `Keys 9-12` with the live scene blend while turning. Empty slots are skipped, and manual knob edits crossfade onto the loop without jumps (`OCT-` for fine morphs, `OCT+` for whole-scene steps).
 - **`OCT-` / `OCT+` (Momentary Rate Modifiers):** Hold `OCT-` for `FINE` resolution or `OCT+` for `COARSE` range on any continuous encoder. Releasing the button returns to `STANDARD` rate.
 
 ### 3.3 Right `2x6` Function Buttons
-- **`PLAY/STOP`:** Boots off; toggles audio output on and off with a short fade and pauses live visual and LED modulation while stopped (`Green` LED when off, `Red` LED when on).
+- **`PLAY/STOP`:** Boots off; toggles audio output on and off with a short fade, pausing live visual and LED modulation and softly dimming active screen visualizations while stopped (keeping headers, knob readouts, and utility screens full brightness; `Green` LED when off, `Red` LED when on).
 - **`HOME`:** Returns to the clean scope in one tap from any open page, modifier, or toast. From the clean scope, repeated taps cycle `FREQUENCY -> DUTY -> DRIFT -> Clean Scope` (`LED` is `100%` on all Home states and `15%` when another page is open).
 - **`SAVE`:** Three-step scene manager (`LED` is off on an unmodified scene, pulses slowly when live edits exist, and blinks while open):
-  - `1st tap` (`STORE SCENE`): Blinks all 4 scene keys (`Keys 9-12`) slowly; tap one to store.
+  - `1st tap` (`SAVE SCENE`): Blinks all 4 scene keys (`Keys 9-12`) slowly; tap one to save.
   - `2nd tap` or `SELECT` (`DELETE SCENE`): Blinks occupied scene keys rapidly; tap one to clear it to `EMPTY`.
   - `3rd tap` or `SELECT` (`INIT SCENE`): Pulses all 4 scene keys in a calm double-flash loop; tap one to set it to a neutral sound.
   - `4th tap` or `HOME`: Exits without changes.
@@ -105,7 +105,8 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   7. **`MIDI Channel In`:** `OMNI` *(default)* / `CH 1-16`.
   8. **`Factory Reset`:** Six-detent confirmation on `ALGORITHM` (`CCW` cancels) for **`Factory Presets`** (restores default sound, all 4 scenes, and config) or **`Clean Init`** (loads an unmodulated startup sound, clears scenes to `EMPTY`, and keeps config).
   9. **`About`:** Displays version, instrument summary, author, license, user guide URL (`noisexrecords.com/ruido`), and repository URL.
-- **`ENV`, `ARP`, `REC`:** Unassigned (`0%` LED at rest). A press nudges the scope horizontally and flashes the button LED with no change to audio or open pages.
+- **`ARP` (`AUTO RUIDO PATCH`):** First press opens the lightweight **`AUTO RUIDO PATCH`** die screen at `ORIGINAL` (`100%` LED while open, `15%` at rest) without changing the active sound; each press while open generates a new random 4-oscillator patch (`#1`, `#2`, ...). Press **`SHIFT + ARP`** while inside this screen to step backward through up to `12` previous rolls back to `ORIGINAL`; pressing **`HOME`**, any other page button, `SAVE`, or turning any synthesis knob keeps the sound, closes the screen, and clears undo history.
+- **`ENV`, `REC`:** Unassigned (`0%` LED at rest). A press nudges the scope horizontally and flashes the button LED with no change to audio or open pages.
 
 ---
 
@@ -120,6 +121,7 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
    - **Top-Right Corner Key (`SHIFT`):** Lit at `100%` at all times. Holding `SHIFT` displays the full-chassis `SHIFT` map and enables:
      - `SHIFT + ALGORITHM`: Master Tempo (`20-3,000 BPM`)
      - `SHIFT + SELECT` or `SHIFT + OP1-OP3`: Switch keyboard layout (`1-3`)
+     - `SHIFT + ARP` *(inside `AUTO RUIDO PATCH` only)*: Step backward through generated patches (`UNDO`, up to `12` steps)
      - `SHIFT + Keys 9-12`: Recall or pressure-morph `Scene 1-4` (holding multiple scene keys blends them by finger pressure)
      - `SHIFT + Keys 13-16`: Momentary or latching `SOLO 1-4`
 

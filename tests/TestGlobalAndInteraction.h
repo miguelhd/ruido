@@ -10,6 +10,7 @@
 #include "ui/FontSansAA.h"
 #include "ui/GraphStyle.h"
 #include "ui/HudColumnText.h"
+#include "ui/HudHeader.h"
 #include "ui/HudKeybedInspector.h"
 #include "ui/ScopeHudRenderer.h"
 
@@ -729,8 +730,23 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
 
     // SELECT steps OFF -> 4-CH GATE -> ... -> PING 1-4 -> OFF
     RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::Off);
+    {
+        ruido::PreparedHudHeader hdrOff{};
+        ruido::LfoSignalArray zeroLfo{};
+        ruido::prepareHudHeader(hdrOff, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        RTEST_CHECK(std::strcmp(hdrOff.leftMain, "MIDI") == 0);
+        RTEST_CHECK(std::strcmp(hdrOff.leftSuffix, "") == 0);
+        RTEST_CHECK(std::strcmp(hdrOff.rightText, "NO SIGNAL") == 0);
+    }
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
     RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::FourChGate);
+    {
+        ruido::PreparedHudHeader hdrGate{};
+        ruido::LfoSignalArray zeroLfo{};
+        ruido::prepareHudHeader(hdrGate, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        RTEST_CHECK(std::strcmp(hdrGate.leftMain, "MIDI") == 0);
+        RTEST_CHECK(std::strcmp(hdrGate.leftSuffix, " 4-CH GATE") == 0);
+    }
     ctrl.onEncoderDelta(ruido::EncoderId::Select, 40);
     RTEST_CHECK(ctrl.hud().config.midiNoteMode == ruido::MidiNoteMode::PingVoices);
     ctrl.onEncoderDelta(ruido::EncoderId::Select, -16); // Back to 4-CH GATE
@@ -952,7 +968,7 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
     RTEST_CHECK(ctrl.hud().configCursor == 8u);
     RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::Credits), "About") ==
                 0);
-    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.9.0") == 0);
+    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.9.1") == 0);
     RTEST_CHECK(ruido::measureSansText(ruido::kFontSansMedium, "Hern\xC3\xA1ndez", 0) ==
                 ruido::measureSansText(ruido::kFontSansMedium, "Hernandez", 0));
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
@@ -1380,7 +1396,7 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
     RTEST_CHECK(ctrl.state().voices[0].muted);
     RTEST_CHECK(ctrl.hud().focusedKnob == 0u);
     quietSt = ctrl.state();
-    quietSt.global.masterRun = false;
+    quietSt.global.masterRun = true;
     quietSt.global.masterTrim = 0.0f;
     for (int f = 0; f < 16; ++f) {
         ctrl.tick(0.016f, driveTel);
@@ -1451,7 +1467,7 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
     ctrl.onButtonEvent(ruido::ButtonId::OctPlus, false);
     RTEST_CHECK(ctrl.state().voices[0].frequencyHz > 50.0f);
     quietSt = ctrl.state();
-    quietSt.global.masterRun = false;
+    quietSt.global.masterRun = true;
     quietSt.global.masterTrim = 0.0f;
     for (int f = 0; f < 16; ++f) {
         ctrl.tick(0.016f, driveTel);
@@ -1516,7 +1532,7 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
     renderer
         .reset(); // Clear residual background scope history so silent render has pure #000000 bg
     quietSt = ctrl.state();
-    quietSt.global.masterRun = false;
+    quietSt.global.masterRun = true;
     quietSt.global.masterTrim = 0.0f;
     for (int f = 0; f < 16; ++f) {
         ctrl.tick(0.025f, driveTel);
@@ -1565,7 +1581,7 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
     RTEST_CHECK(nearF(ctrl.state().voices[3].pan, 1.0f));
     RTEST_CHECK(ctrl.hud().focusedKnob == 3u);
     quietSt = ctrl.state();
-    quietSt.global.masterRun = false;
+    quietSt.global.masterRun = true;
     quietSt.global.masterTrim = 0.0f;
     quietSt.voices[0].amplitude = 0.65f;
     quietSt.voices[3].amplitude = 0.65f;
@@ -1618,7 +1634,7 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
                 ctrl.hud().focusedKnob == ruido::kNoFocusedKnob);
 
     quietSt = ctrl.state();
-    quietSt.global.masterRun = false;
+    quietSt.global.masterRun = true;
     quietSt.global.masterTrim = 0.0f;
     for (int f = 0; f < 16; ++f) {
         renderer.prepareFrame(0.025f, quietSt, ctrl.hud(), driveTel);
@@ -1767,7 +1783,7 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
         renderer.reset();
         ruido::EngineTelemetry silentTel{};
         ruido::EngineControlState fltSt{};
-        fltSt.global.masterRun = false;
+        fltSt.global.masterRun = true;
         fltSt.global.masterTrim = 0.0f;
         fltSt.voices[0].hpCutoffHz = 110.0f;
         fltSt.voices[0].hpResonance = 0.78f;
@@ -1828,7 +1844,7 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
         for (size_t li = 0u; li < testLevels.size(); ++li) {
             renderer.reset();
             ruido::EngineControlState lvlSt{};
-            lvlSt.global.masterRun = false;
+            lvlSt.global.masterRun = true;
             lvlSt.global.masterTrim = 0.0f;
             lvlSt.voices[0].amplitude = testLevels[li];
             for (int f = 0; f < 8; ++f) {
@@ -1877,7 +1893,7 @@ template <typename CheckFn> inline void runEditChannelDrivePageAndAmpGraphTests(
     {
         ruido::EngineTelemetry silentTel{};
         ruido::EngineControlState baseSt = ruido::EngineControlState::makeDefault();
-        baseSt.global.masterRun = false;
+        baseSt.global.masterRun = true;
         baseSt.global.masterTrim = 0.0f;
 
         // 1. FILTER (`HudMode::VoiceFilter`, open passband)
@@ -2403,7 +2419,8 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         float bn = 0.0f;
         ruido::formatKeybedTopHeader(ctrl.hud(), lm, sizeof(lm), ls, sizeof(ls), rt, sizeof(rt), sb,
                                      bn);
-        RTEST_CHECK(std::strcmp(lm, "KEYBOARD") == 0 && std::strcmp(ls, " 3/3") == 0);
+        RTEST_CHECK(std::strcmp(lm, "SELECT KEYBOARD") == 0 && ls[0] == '\0' &&
+                    std::strcmp(rt, "3 / 3") == 0);
     }
     ctrl.onEncoderDelta(ruido::EncoderId::Select, -4); // Zero windup -> CircuitLab(1)
     RTEST_CHECK(ctrl.hud().keyboardModel == ruido::KeyboardModel::CircuitLab);
@@ -2506,7 +2523,7 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         float bn = 0.0f;
         ruido::formatKeybedTopHeader(ctrl.hud(), lm, sizeof(lm), ls, sizeof(ls), rt, sizeof(rt), sb,
                                      bn);
-        RTEST_CHECK(std::strcmp(lm, "KEYBOARD") == 0 && std::strcmp(ls, " 2/3") == 0 &&
+        RTEST_CHECK(std::strcmp(lm, "SELECT KEYBOARD") == 0 && ls[0] == '\0' &&
                     std::strcmp(rt, "CIRCUIT LAB") == 0);
     }
     ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op2, false);
@@ -2614,14 +2631,15 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
     ctrl.tick(0.016f, tel);
     verifyRestored();
 
-    // OP3 Ratio Lock (pulls detuned Osc 2 = 131.06 Hz onto pure 2/1 = 130.82 Hz relative to 65.41
-    // Hz)
+    // OP3 Ratio Lock (pulls detuned Osc 2 = 131.06 Hz onto pure 2/1 = 130.00 Hz relative to 65.00
+    // Hz after lines 2361/2372 Standard Knob1 +8/-8 detents snapped Osc 1 onto 65 Hz)
+    RTEST_CHECK(nearF(ctrl.state().voices[0].frequencyHz, 65.0f, 0.01f));
     ctrl.onBlackKeyPressure(ruido::BlackKeyId::Op3, 1.0f);
     RTEST_CHECK(ctrl.hud().activePunch == ruido::KeyPunchKind::RatioMagnet);
     RTEST_CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::Frequency);
     const float lockedHz1 =
         ctrl.state().voices[1].frequencyHz * ctrl.state().keyMod.voicePitchMul[1];
-    RTEST_CHECK(nearF(lockedHz1, 130.82f, 0.05f));
+    RTEST_CHECK(nearF(lockedHz1, 130.00f, 0.12f));
     ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op3, false);
     verifyRestored();
 
@@ -3446,9 +3464,9 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         float bn = 0.0f;
         ruido::formatSnapshotHeader(ctrl.hud(), lm, sizeof(lm), ls, sizeof(ls), rt, sizeof(rt), sb,
                                     bn);
-        RTEST_CHECK(std::strcmp(lm, "SCENE") == 0);
+        RTEST_CHECK(std::strcmp(lm, "SAVE SCENE") == 0);
         RTEST_CHECK(std::strcmp(ls, "") == 0);
-        RTEST_CHECK(std::strcmp(rt, "SAVE") == 0 && !sb);
+        RTEST_CHECK(std::strcmp(rt, "1 / 3") == 0 && !sb);
         RTEST_CHECK(std::strcmp(ruido::kKeyboardModelSpecs[0].bottomZones[2], "DUTY") == 0);
     }
     ctrl.tick(0.050f, tel);
@@ -3828,9 +3846,9 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         float bn = 0.0f;
         ruido::formatSnapshotHeader(ctrl.hud(), lm, sizeof(lm), ls, sizeof(ls), rt, sizeof(rt), sb,
                                     bn);
-        RTEST_CHECK(std::strcmp(lm, "SCENE") == 0);
+        RTEST_CHECK(std::strcmp(lm, "DELETE SCENE") == 0);
         RTEST_CHECK(std::strcmp(ls, "") == 0);
-        RTEST_CHECK(std::strcmp(rt, "DELETE") == 0 && !sb);
+        RTEST_CHECK(std::strcmp(rt, "2 / 3") == 0 && !sb);
     }
     // Delete SCENE 2 (white key 9) -> slot 1 becomes EMPTY with valid CRC-32
     ctrl.onWhiteKeyGate(9u, true);
@@ -3898,9 +3916,9 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         float bn = 0.0f;
         ruido::formatSnapshotHeader(ctrl.hud(), lm, sizeof(lm), ls, sizeof(ls), rt, sizeof(rt), sb,
                                     bn);
-        RTEST_CHECK(std::strcmp(lm, "SCENE") == 0);
+        RTEST_CHECK(std::strcmp(lm, "INIT SCENE") == 0);
         RTEST_CHECK(std::strcmp(ls, "") == 0);
-        RTEST_CHECK(std::strcmp(rt, "INIT") == 0 && !sb);
+        RTEST_CHECK(std::strcmp(rt, "3 / 3") == 0 && !sb);
 
         ctrl.tick(0.010f, tel);
         const float initT0 = ctrl.leds().whiteKeyLeds[9u];
@@ -5152,7 +5170,8 @@ template <typename CheckFn> inline void runRhythmLabAndMidiClockTests(CheckFn ch
             float bn = 0.0f;
             ruido::formatKeybedTopHeader(hwCtrl.hud(), lm, sizeof(lm), ls, sizeof(ls), rt,
                                          sizeof(rt), sb, bn);
-            RTEST_CHECK(std::strcmp(lm, "KEYBOARD") == 0 && std::strcmp(ls, " 2/3") == 0);
+            RTEST_CHECK(std::strcmp(lm, "SELECT KEYBOARD") == 0 && ls[0] == '\0' &&
+                        std::strcmp(rt, "2 / 3") == 0);
         }
 
         // SHIFT: chassis fill directly left of `"KEYBOARD"` (`x = 64, y = 48`) is NOT erased to 0,

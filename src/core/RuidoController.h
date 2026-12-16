@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AutoPatch.h"
 #include "core/ControlSurface.h"
 #include "core/HudEnvelope.h"
 #include "core/KeyboardEngine.h"
@@ -110,11 +111,15 @@ class RuidoController {
     KnobBankMode baseKnobBank() const noexcept;
     bool anyPageOpen() const noexcept {
         return hud_.freqPageOpen || hud_.fxPageOpen || hud_.panPageOpen || hud_.lfoPageOpen ||
-               hud_.editPageOpen || hud_.configPageOpen || hud_.selPageOpen || hud_.seqPageOpen;
+               hud_.editPageOpen || hud_.configPageOpen || hud_.selPageOpen || hud_.seqPageOpen ||
+               hud_.arpPageOpen;
     }
     void exitConfigSubView() noexcept;
     void performFactoryReset() noexcept;
     void performCleanInit() noexcept;
+    void exitAutoPatchFlow() noexcept;
+    void triggerAutoRuidoPatch() noexcept;
+    void undoAutoRuidoPatch() noexcept;
     void handleConfigEncoder(EncoderId encoder, int32_t ticks, KnobRate rate) noexcept;
     void closeAllPages() noexcept;
     void resetPageNav() noexcept;
@@ -149,6 +154,7 @@ class RuidoController {
 
     KeyboardEngine keyboard_{};
     SnapshotBank snapshots_{};
+    AutoPatchEngine autoPatch_{};
     MidiClockTracker midiClock_{};
     MidiNoteEngine midiNotes_{};
     ModifierKeyTracker keys_{};
@@ -169,6 +175,7 @@ class RuidoController {
     int8_t targetTickAccum_ = 0;
     int8_t lfoRateTickAccum_ = 0;
     int8_t configTickAccum_ = 0;
+    std::array<int8_t, kNumOscillators> freqTickAccum_{0, 0, 0, 0};
     std::array<int8_t, kNumOscillators> seqKnobTickAccum_{0, 0, 0, 0};
     uint8_t shiftBlinkPhaseQ8_ = 64u;
     uint8_t knobFocusMask_ = 0u;
@@ -176,6 +183,7 @@ class RuidoController {
     HudMode latchedHudMode_ = HudMode::None;
     ButtonId latchedButton_ = ButtonId::Count;
     uint16_t capsuleTimerTenthsMs_ = 0u;
+    uint32_t arpTickCounter_ = 0u;
     float midiSilenceSec_ = 0.0f;
     float masterPot_ = 0.85f;
     float masterPotHudAnchor_ = 0.85f;

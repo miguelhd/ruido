@@ -640,7 +640,7 @@ template <typename CheckFn> inline void runFm1PanelIoAndLedModulatorTests(CheckF
         bootCtrl3.onButtonEvent(ButtonId::PlayStop, true);
         bootCtrl3.onButtonEvent(ButtonId::PlayStop, false);
         for (uint32_t i = 0u; i < kPatchJournalMaxSlots; ++i) {
-            bootCtrl3.onEncoderDelta(EncoderId::Knob1, (i & 1u) != 0u ? -4 : 4);
+            bootCtrl3.onEncoderDelta(EncoderId::Knob1, 4);
             bootRt3.lastPanelTouchMs = 210000u + i * 2000u;
             (void)pollAndSaveNvsBlobs(211600u + i * 2000u, 0u, saveFn, preEraseFn, bootCtrl3,
                                       bootRt3, tailWriteFn);

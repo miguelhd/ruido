@@ -71,6 +71,8 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
     const bool sceneHot =
         (hud.shiftFocus == ShiftFocus::Scene) || (hud.activePunch == KeyPunchKind::SnapshotRecall);
     const bool soloHot = (hud.activePunch == KeyPunchKind::SpotlightSolo);
+    const bool undoHot = hud.arpPageOpen && (hud.shiftFocus == ShiftFocus::Undo);
+    const bool showArpUndo = hud.arpPageOpen && ((hud.arpUndoCount > 0u) || undoHot);
     const float wipe = static_cast<float>(hud.modeWipeQ8) * (1.0f / 255.0f);
     const float wipeProg = 1.0f - wipe;
 
@@ -113,10 +115,27 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
         for (int c = 0; c < 6; ++c) {
             const float bx = 132.25f + static_cast<float>(c) * 15.5f;
             fillKeybedStadiumSDF(cv, bx - 6.0f, 58.5f, bx + 6.0f, 68.5f, 1.8f, 12u, 26u, 238u);
-            fillKeybedStadiumSDF(cv, bx - 6.0f, 71.5f, bx + 6.0f, 81.5f, 1.8f, 12u, 26u, 238u);
+            if (c == 2 && showArpUndo) {
+                // Only inside AUTO RUIDO PATCH flow: highlight `ARP` (`UNDO` under SHIFT)
+                const auto uFill = static_cast<uint8_t>(undoHot ? 44u : 24u);
+                const auto uRim = static_cast<uint8_t>(undoHot ? 255u : 188u);
+                const float uDot = undoHot ? 1.0f : 0.65f;
+                fillKeybedStadiumSDF(cv, bx - 6.0f, 71.5f, bx + 6.0f, 81.5f, 1.8f, uFill, uRim,
+                                     246u);
+                fillKeybedSwitchDotSDF(cv, bx, 76.5f, uDot, true);
+                if (undoHot) {
+                    cv.drawOpticalBead(bx, 76.5f, 0.90f, 1.90f);
+                }
+            } else {
+                fillKeybedStadiumSDF(cv, bx - 6.0f, 71.5f, bx + 6.0f, 81.5f, 1.8f, 12u, 26u, 238u);
+            }
             if (coProcYield != nullptr && c == 2) {
                 coProcYield();
             }
+        }
+        if (showArpUndo) {
+            cv.drawSansCentered(kFontSansSmall, 163, 57, "UNDO", undoHot ? 255u : 236u, 0);
+            cv.drawVerticalSlit(163.25f, 67.0f, 71.5f, undoHot ? 242.0f : 152.0f);
         }
         if (coProcYield != nullptr) {
             coProcYield();
@@ -327,10 +346,12 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
         }
         const char* desc = tempoHot   ? "MASTER CLOCK SPEED (20-3000 BPM)"
                            : modelHot ? "SWAP ACTIVE KEYBOARD MODEL (1-3)"
+                           : undoHot  ? "STEP BACK TO PREVIOUS RANDOM PATCH"
                            : sceneHot ? keyPunchGuidanceDesc(KeyPunchKind::SnapshotRecall)
                            : soloHot  ? keyPunchGuidanceDesc(KeyPunchKind::SpotlightSolo)
                                       : "USE LIT CONTROLS WHILE HOLDING SHIFT";
-        const uint8_t descLum = (tempoHot || modelHot || sceneHot || soloHot) ? 195u : 138u;
+        const uint8_t descLum =
+            (tempoHot || modelHot || undoHot || sceneHot || soloHot) ? 195u : 138u;
         cv.drawSansCentered(kFontSansSmall, 120, showPressBar ? 208 : 206, desc, descLum, 0);
     }
 }

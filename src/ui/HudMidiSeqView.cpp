@@ -186,26 +186,31 @@ void HudMidiSeqView::update(float dtClamped, const EngineControlState& control, 
     (void)control;
 }
 
-void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alpha8,
-                                    const EngineControlState& control, const HudState& hud,
-                                    CoProcYieldFn coProcYield) const noexcept {
-    if (alpha8 == 0u || y1 <= 36 || y0 >= 186) {
+void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiAlpha8,
+                                    uint8_t vizAlpha8, const EngineControlState& control,
+                                    const HudState& hud, CoProcYieldFn coProcYield) const noexcept {
+    if (uiAlpha8 == 0u || y1 <= 36 || y0 >= 186) {
         return;
     }
-    const MonoStripCanvas cv{lumBuf, y0, y1, alpha8};
-    const float a01 = static_cast<float>(alpha8) * (1.0f / 255.0f);
     const bool isOff = (hud.config.midiNoteMode == MidiNoteMode::Off);
     const bool isPing = (hud.config.midiNoteMode == MidiNoteMode::PingVoices);
 
     // 0. Clean empty state when no MIDI signal is present and mode is OFF
     if (!isMidiSeqActive(hud)) {
         if (y1 > 98 && y0 < 142) {
-            cv.drawSansCentered(kFontSansMedium, 120, 104, "WAITING FOR MIDI", 172u, 0);
-            cv.drawSansCentered(kFontSansSmall, 120, 124, "TRS / USB  OR  SELECT", 92u, 0);
+            const MonoStripCanvas uiCv{lumBuf, y0, y1, uiAlpha8};
+            uiCv.drawSansCentered(kFontSansMedium, 120, 104, "WAITING FOR MIDI", 172u, 0);
+            uiCv.drawSansCentered(kFontSansSmall, 120, 124, "TRS / USB  OR  SELECT", 92u, 0);
         }
         (void)control;
         return;
     }
+    if (vizAlpha8 == 0u) {
+        (void)control;
+        return;
+    }
+    const MonoStripCanvas cv{lumBuf, y0, y1, vizAlpha8};
+    const float a01 = static_cast<float>(vizAlpha8) * (1.0f / 255.0f);
 
     // 1. Beat-locked vertical hairlines (1-bar rolling window synced to incoming clock)
     {
