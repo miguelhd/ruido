@@ -13,9 +13,9 @@ inline constexpr std::array<float, kNumSnapshots> kSceneNodeX = {48.0f, 96.0f, 1
 
 // Container-free scanline-composited Spatial Scene UX overlays (`0 B` framebuffer RAM):
 //  1. `SAVE` 3-step screen (`SAVE SCENE 1 / 3` <-> `DELETE SCENE 2 / 3` <-> `INIT SCENE 3 / 3`):
-//     1-line muted action subtitle + 3-dot page indicator, open 4-slot status columns (`ACTIVE` /
-//     `SAVED` / `EMPTY`), shared `topY = 92` 27-key FM-1 diagram + `"SCENE"` bracket (pure blinking
-//     on `Keys 9-12`), and calm 2-line action guidance.
+//     1-line muted action subtitle, open 4-slot status columns (`ACTIVE` / `SAVED` / `EMPTY`),
+//     shared `topY = 92` 27-key FM-1 diagram + `"SCENE"` bracket (pure blinking on `Keys 9-12`),
+//     and calm 2-line action guidance.
 //  2. Clean-Scope Momentary `PRESETS` 4-Key `SCENE` Morph Screen: renders only the 4 Scene key
 //     capsules (`1-4`) with uniform full-height LED diffuser slits (zero pressure bars, zero
 //     other keyboard keys) plus 2-line `SHIFT` location guidance below.
