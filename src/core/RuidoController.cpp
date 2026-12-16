@@ -22,6 +22,8 @@ void RuidoController::reset() noexcept {
     snapshots_.reset();
     applyPatchFrame(decodePatchSnapshot(snapshots_.slotBinary(0u)), state_);
     snapshots_.syncHud(hud_);
+    autoPatch_.reset();
+    arpTickCounter_ = 0u;
     midiClock_.reset();
     midiNotes_.reset();
     midiNotes_.syncConfig(hud_.config);
@@ -42,6 +44,8 @@ void RuidoController::reset() noexcept {
     capsuleTimerTenthsMs_ = 0u;
     midiSilenceSec_ = 0.0f;
     selectTickAccum_ = targetTickAccum_ = lfoRateTickAccum_ = configTickAccum_ = 0;
+    freqTickAccum_.fill(0);
+    seqKnobTickAccum_.fill(0);
     shiftBlinkPhaseQ8_ = 64u;
     knobFocusMask_ = 0u;
     knobTurnHoldQ8_.fill(0u);
@@ -244,6 +248,9 @@ void RuidoController::applyKeyboardPerformanceChange() noexcept {
         }
     }
     if (sHeld[0] || sHeld[1] || sHeld[2] || sHeld[3]) {
+        if (hud_.arpPageOpen) {
+            exitAutoPatchFlow();
+        }
         hud_.snapshotToast = SnapshotToastKind::None;
         hud_.shiftFocus = ShiftFocus::Scene;
     }
@@ -522,7 +529,13 @@ void RuidoController::onMidiMessage(uint8_t statusByte, uint8_t data1, uint8_t d
 void RuidoController::tick(float dtSec, const EngineTelemetry& telemetry,
                            void (*coProcYield)() noexcept) noexcept {
     const float dt = clampf(dtSec, 0.0f, 0.25f);
+    ++arpTickCounter_;
     if (dt > 0.0f) {
+        const uint32_t peakL = static_cast<uint32_t>(
+            clampf(telemetry.peakLeft.load(std::memory_order_relaxed), 0.0f, 1.0f) * 65535.0f);
+        const uint32_t peakR = static_cast<uint32_t>(
+            clampf(telemetry.peakRight.load(std::memory_order_relaxed), 0.0f, 1.0f) * 65535.0f);
+        autoPatch_.stirEntropy(arpTickCounter_ ^ (peakL << 1u) ^ (peakR << 17u));
         constexpr float kMultiKnobChordWindowSec = 0.350f;
         const uint32_t decQ8 = static_cast<uint32_t>(
             clampf(dt * (1.0f / kMultiKnobChordWindowSec), 0.0f, 1.0f) * 255.0f + 0.99f);
@@ -534,6 +547,11 @@ void RuidoController::tick(float dtSec, const EngineTelemetry& telemetry,
             clampf(dt * (1.0f / kMidiPulseDecaySec), 0.0f, 1.0f) * 255.0f + 0.99f);
         hud_.midiPulseQ8 =
             (hud_.midiPulseQ8 > mDec) ? static_cast<uint8_t>(hud_.midiPulseQ8 - mDec) : 0u;
+        constexpr float kArpPulseDecaySec = 0.180f;
+        const uint32_t aDec = static_cast<uint32_t>(
+            clampf(dt * (1.0f / kArpPulseDecaySec), 0.0f, 1.0f) * 255.0f + 0.99f);
+        hud_.arpPulseQ8 =
+            (hud_.arpPulseQ8 > aDec) ? static_cast<uint8_t>(hud_.arpPulseQ8 - aDec) : 0u;
     }
     (void)midiClock_.step(dt, hud_.config.clockSync);
     if (syncClockState()) {

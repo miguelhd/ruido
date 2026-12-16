@@ -104,6 +104,7 @@ class ScopeHudRenderer {
     float headerBarSmooth_ = 0.0f;
     float fineOverlayPhase_ = 0.0f;
     float coarseOverlayPhase_ = 0.0f;
+    float audioRunPhase_ = 0.0f;
     float sceneDialPhaseSmooth_ = 0.0f;
     float renderedOpacityLevel_ = 0.0f;
     float smoothedPeakL_ = 0.0f;
@@ -120,6 +121,7 @@ class ScopeHudRenderer {
     bool wasShowingSceneDots_ = false;
     bool releaseLatchActive_ = false;
     bool hudGaugesPrimed_ = false;
+    bool audioRunPrimed_ = false;
 };
 
 } // namespace ruido

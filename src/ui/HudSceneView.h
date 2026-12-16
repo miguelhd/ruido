@@ -2,6 +2,7 @@
 
 #include "core/ControlSurface.h"
 #include "core/Parameters.h"
+#include "ui/HudAutoPatchView.h"
 
 #include <array>
 #include <cstdint>
@@ -11,10 +12,10 @@ namespace ruido {
 inline constexpr std::array<float, kNumSnapshots> kSceneNodeX = {48.0f, 96.0f, 144.0f, 192.0f};
 
 // Container-free scanline-composited Spatial Scene UX overlays (`0 B` framebuffer RAM):
-//  1. `SAVE` 3-step screen (`STORE SCENE >` <-> `< DELETE SCENE >` <-> `< INIT SCENE`):
-//     SEL-matched mode carousel, open 4-slot status columns (`ACTIVE` / `STORED` / `EMPTY`),
-//     shared `topY = 92` 27-key FM-1 diagram + `"SCENE"` bracket (pure blinking on `Keys 9-12`),
-//     and calm 2-line action guidance.
+//  1. `SAVE` 3-step screen (`SAVE SCENE 1 / 3` <-> `DELETE SCENE 2 / 3` <-> `INIT SCENE 3 / 3`):
+//     1-line muted action subtitle + 3-dot page indicator, open 4-slot status columns (`ACTIVE` /
+//     `SAVED` / `EMPTY`), shared `topY = 92` 27-key FM-1 diagram + `"SCENE"` bracket (pure blinking
+//     on `Keys 9-12`), and calm 2-line action guidance.
 //  2. Clean-Scope Momentary `PRESETS` 4-Key `SCENE` Morph Screen: renders only the 4 Scene key
 //     capsules (`1-4`) with uniform full-height LED diffuser slits (zero pressure bars, zero
 //     other keyboard keys) plus 2-line `SHIFT` location guidance below.
@@ -34,12 +35,20 @@ class HudSceneView {
                hud.mode == HudMode::SnapshotSlot;
     }
 
-    bool hasResidualPhase() const noexcept { return savePhase_ > 0.002f || morphPhase_ > 0.002f; }
+    bool isAutoPatchActive(const HudState& hud) const noexcept {
+        return HudAutoPatchView::isActive(hud);
+    }
+
+    bool hasResidualPhase() const noexcept {
+        return savePhase_ > 0.002f || morphPhase_ > 0.002f || autoPatch_.hasResidualPhase();
+    }
 
     float savePhase() const noexcept { return savePhase_; }
     float morphPhase() const noexcept { return morphPhase_; }
+    float autoPatchPhase() const noexcept { return autoPatch_.phase(); }
 
-    void update(float dtClamped, const HudState& effectiveHud) noexcept;
+    void update(float dtClamped, const EngineControlState& control,
+                const HudState& effectiveHud) noexcept;
 
     void compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alpha8,
                             const HudState& frameHud,
@@ -49,7 +58,18 @@ class HudSceneView {
                                    const HudState& frameHud,
                                    void (*coProcYield)() noexcept = nullptr) const noexcept;
 
+    void compositeAutoPatchStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
+                                 uint16_t* linScratch, uint8_t uiAlpha8, uint8_t vizAlpha8,
+                                 const EngineControlState& control, const HudState& frameHud,
+                                 const LfoSignalArray& lfoOutput,
+                                 const std::array<float, kNumOscillators>& voicePeak,
+                                 void (*coProcYield)() noexcept = nullptr) const noexcept {
+        autoPatch_.compositeStrip(y0, y1, stripHeight, lumBuf, linScratch, uiAlpha8, vizAlpha8,
+                                  control, frameHud, lfoOutput, voicePeak, coProcYield);
+    }
+
   private:
+    HudAutoPatchView autoPatch_{};
     std::array<float, kNumSnapshots> sceneKeyGlow_{};
     float savePhase_ = 0.0f;
     float morphPhase_ = 0.0f;

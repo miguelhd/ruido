@@ -168,6 +168,10 @@ inline void applyAuthoritativeConsoleLeds(const EngineControlState& state, const
         outLeds.whiteKeyLeds[kMuteWhiteKeyBase + v] = evaluateVoiceSoundLedSteady(state, v);
     }
     if (hud.shiftHeld && !hud.saveArmed) {
+        if (hud.arpPageOpen && hud.arpUndoCount > 0u) {
+            const float arpPulse01 = static_cast<float>(hud.arpPulseQ8) * (1.0f / 255.0f);
+            setPanelBtnLed(outLeds, ButtonId::Arp, clampf(0.65f + 0.35f * arpPulse01, 0.0f, 1.0f));
+        }
         return;
     }
     outLeds.blackKeyLeds[kHoldBlackKeyIdx] = computeLatchKeyLed(hud);

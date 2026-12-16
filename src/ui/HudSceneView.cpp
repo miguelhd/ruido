@@ -42,6 +42,7 @@ void compositeSceneKeybedAndBracket(const MonoStripCanvas& cv,
 } // namespace
 
 void HudSceneView::reset() noexcept {
+    autoPatch_.reset();
     sceneKeyGlow_.fill(0.0f);
     savePhase_ = 0.0f;
     morphPhase_ = 0.0f;
@@ -52,12 +53,15 @@ void HudSceneView::reset() noexcept {
 }
 
 void HudSceneView::clearImmediate() noexcept {
+    autoPatch_.clearImmediate();
     savePhase_ = 0.0f;
     morphPhase_ = 0.0f;
     primed_ = false;
 }
 
-void HudSceneView::update(float dtClamped, const HudState& effectiveHud) noexcept {
+void HudSceneView::update(float dtClamped, const EngineControlState& control,
+                          const HudState& effectiveHud) noexcept {
+    autoPatch_.update(dtClamped, control, effectiveHud);
     const bool saveAct = isSaveActive(effectiveHud);
     const bool morphAct = isPresetSceneActive(effectiveHud);
     const bool wasInvisible = !hasResidualPhase();
@@ -113,30 +117,37 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
     const SavePageMode pageMode = liveSave ? frameHud.savePageMode : latchedPageMode_;
     const bool deleteMode = (pageMode == SavePageMode::Delete);
 
-    // 1. SEL-Matched Mode Carousel Banner (`STORE SCENE >` <-> `< DELETE SCENE >` <-> `< INIT
-    // SCENE`)
-    if (y1 > 30 && y0 < 52) {
-        if (pageMode != SavePageMode::Store) {
-            cv.drawSans(kFontSansMedium, kKeybedCarouselArrowLeftX, kKeybedCarouselArrowY, "<",
-                        132u, 0);
+    // 1. Muted Action Subtitle + 3-Dot Page Indicator (`SAVE SCENE 1/3` <-> `DELETE 2/3` <-> `INIT
+    // 3/3`)
+    if (y1 > 30 && y0 < 54) {
+        const char* subtitle = deleteMode                         ? "CLEAR A SAVED SCENE SLOT"
+                               : (pageMode == SavePageMode::Init) ? "START A SLOT FROM SCRATCH"
+                                                                  : "SAVE CURRENT SOUND TO A SLOT";
+        cv.drawSansCentered(kFontSansSmall, 120, 33, subtitle, 168u, 0);
+
+        constexpr uint8_t kSavePageCount = static_cast<uint8_t>(SavePageMode::Count);
+        const uint8_t pageIdx = deleteMode ? 1u : ((pageMode == SavePageMode::Init) ? 2u : 0u);
+        constexpr float kBeadSpacing = 14.0f;
+        const float firstX = 120.0f - 0.5f * static_cast<float>(kSavePageCount - 1u) * kBeadSpacing;
+        for (uint8_t m = 0u; m + 1u < kSavePageCount; ++m) {
+            const float fx0 = firstX + static_cast<float>(m) * kBeadSpacing + 3.0f;
+            const float fx1 = firstX + static_cast<float>(m + 1u) * kBeadSpacing - 3.0f;
+            cv.drawHorizontalFilament(fx0, fx1, 48.0f, 40.0f, 0.55f, true);
         }
-        if (pageMode != SavePageMode::Init) {
-            cv.drawSansRight(kFontSansMedium, kKeybedCarouselArrowRightX, kKeybedCarouselArrowY,
-                             ">", 132u, 0);
+        for (uint8_t m = 0u; m < kSavePageCount; ++m) {
+            const float sx = firstX + static_cast<float>(m) * kBeadSpacing;
+            const bool sel = (m == pageIdx);
+            cv.drawOpticalBead(sx, 48.0f, sel ? 0.98f : 0.28f, sel ? 2.05f : 1.10f);
         }
-        const char* title = deleteMode                         ? "DELETE SCENE"
-                            : (pageMode == SavePageMode::Init) ? "INIT SCENE"
-                                                               : "STORE SCENE";
-        cv.drawSansCentered(kFontSansBold, 120, kKeybedCarouselTitleY, title, 255u, 0);
     }
 
-    // 2. Open, Container-Free 4-Slot Status Columns (`ACTIVE` / `STORED` / `EMPTY`)
-    if (y1 > 52 && y0 < 84) {
+    // 2. Open, Container-Free 4-Slot Status Columns (`ACTIVE` / `SAVED` / `EMPTY`)
+    if (y1 > 56 && y0 < 86) {
         for (size_t s = 0u; s < kNumSnapshots; ++s) {
             const int cx = static_cast<int>(kSceneNodeX[s] + 0.5f);
             const bool occ = (occMask & (1u << s)) != 0u;
             const char numStr[2] = {static_cast<char>('1' + s), '\0'};
-            const char* statusStr = !occ ? "EMPTY" : ((s == actSlot) ? "ACTIVE" : "STORED");
+            const char* statusStr = !occ ? "EMPTY" : ((s == actSlot) ? "ACTIVE" : "SAVED");
             uint8_t numGray = 72u;
             uint8_t statusGray = 64u;
             if (deleteMode) {
@@ -154,8 +165,8 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
                 numGray = 204u;
                 statusGray = 188u;
             }
-            cv.drawSansCentered(kFontSansSmall, cx, 55, numStr, numGray, 0);
-            cv.drawSansCentered(kFontSansSmall, cx, 69, statusStr, statusGray, 0);
+            cv.drawSansCentered(kFontSansSmall, cx, 59, numStr, numGray, 0);
+            cv.drawSansCentered(kFontSansSmall, cx, 73, statusStr, statusGray, 0);
         }
     }
 
@@ -171,12 +182,11 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
     // 4. Calm 2-Line Footer (`y = 202..228`; suppressed when `KNOB 1-4` strip wakes)
     if (y1 > 200 && y0 < 234 && frameHud.knobBank == KnobBankMode::None) {
         const char* line1 = deleteMode
-                                ? ((occMask == 0u) ? "NO STORED SCENES" : "TAP SCENE KEY TO DELETE")
-                            : (pageMode == SavePageMode::Init) ? "SET SCENE TO NEUTRAL"
-                                                               : "TAP SCENE KEY TO STORE";
-        const char* line2 = deleteMode                         ? "TAP SAVE OR SELECT TO INIT"
-                            : (pageMode == SavePageMode::Init) ? "TAP SAVE OR HOME TO EXIT"
-                                                               : "TAP SAVE OR SELECT TO DELETE";
+                                ? ((occMask == 0u) ? "NO SAVED SCENES" : "TAP SCENE KEY TO DELETE")
+                            : (pageMode == SavePageMode::Init) ? "TAP SCENE KEY TO INIT"
+                                                               : "TAP SCENE KEY TO SAVE";
+        const char* line2 = (pageMode == SavePageMode::Init) ? "TAP SAVE TO EXIT"
+                                                             : "TAP SAVE OR TURN SELECT TO SWITCH";
         cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine1Y, line1, 148u, 0);
         cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine2Y, line2, 122u, 0);
     }

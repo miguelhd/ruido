@@ -219,6 +219,9 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             handleConfigEncoder(encoder, ticks, rate);
             return;
         }
+        if (hud_.arpPageOpen) {
+            exitAutoPatchFlow();
+        }
         if (hud_.selPageOpen) {
             ++hud_.selWakeSeq;
         }
@@ -317,6 +320,9 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             latchSwitchHud(toPan ? HudMode::Panning : HudMode::Amplitude, ButtonId::Edit);
             return;
         }
+        if (hud_.arpPageOpen) {
+            return;
+        }
         hud_.lastEncoder = EncoderId::Select;
         const int32_t maxTb = static_cast<int32_t>(ScopeTimebase::Count) - 1;
         const int32_t nextTb = stepClampedDetent(static_cast<int32_t>(hud_.scopeTimebase), maxTb,
@@ -330,6 +336,9 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
     if (encoder == EncoderId::Presets) {
         if (hud_.configSubView != ConfigSubView::List) {
             exitConfigSubView();
+        }
+        if (hud_.arpPageOpen) {
+            exitAutoPatchFlow();
         }
         if (hud_.selPageOpen) {
             ++hud_.selWakeSeq;
@@ -367,6 +376,9 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         return;
     }
     const uint8_t kIdx = static_cast<uint8_t>(knobIdx);
+    if (hud_.arpPageOpen) {
+        exitAutoPatchFlow();
+    }
     if (hud_.configSubView != ConfigSubView::List) {
         exitConfigSubView();
     }
@@ -451,18 +463,18 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         }
         latchKnobEdit(KnobBankMode::Amplitude, HudMode::Amplitude, kIdx, kIdx);
     } else if (hud_.freqPageOpen) {
-        applyHomeKnobDelta(hud_.homeTarget, state_.voices[kIdx], ticks, rate);
+        applyHomeKnobDelta(hud_.homeTarget, state_.voices[kIdx], ticks, rate, freqTickAccum_[kIdx]);
         latchKnobEdit(knobBankForHomeTarget(hud_.homeTarget), hudModeForHomeTarget(hud_.homeTarget),
                       kIdx, kIdx);
     } else if (hud_.selPageOpen || hud_.configPageOpen) {
         if (hud_.selPageOpen) {
             ++hud_.selWakeSeq;
         }
-        adjustVoiceFrequency(state_.voices[kIdx], ticks, rate);
+        adjustVoiceFrequency(state_.voices[kIdx], ticks, rate, freqTickAccum_[kIdx]);
         hud_.knobBank = KnobBankMode::None;
         triggerHud(HudMode::VoiceFrequency, kIdx, kIdx);
     } else {
-        adjustVoiceFrequency(state_.voices[kIdx], ticks, rate);
+        adjustVoiceFrequency(state_.voices[kIdx], ticks, rate, freqTickAccum_[kIdx]);
         hud_.knobBank = KnobBankMode::Frequency;
         triggerHud(HudMode::VoiceFrequency, kIdx, kIdx);
     }

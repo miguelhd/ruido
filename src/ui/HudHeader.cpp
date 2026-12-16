@@ -406,10 +406,12 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
     }
     case HudMode::MidiSeq: {
         appendStr(out.leftMain, 0u, sizeof(out.leftMain), "MIDI");
-        const auto mIdx = static_cast<uint8_t>(hud.config.midiNoteMode);
-        size_t sp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " ");
-        appendStr(out.leftSuffix, sp, sizeof(out.leftSuffix),
-                  kMidiNoteModeLabels[(mIdx < kNumMidiNoteModes) ? mIdx : 0u]);
+        if (hud.config.midiNoteMode != MidiNoteMode::Off) {
+            const auto mIdx = static_cast<uint8_t>(hud.config.midiNoteMode);
+            size_t sp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " ");
+            appendStr(out.leftSuffix, sp, sizeof(out.leftSuffix),
+                      kMidiNoteModeLabels[(mIdx < kNumMidiNoteModes) ? mIdx : 0u]);
+        }
         if (hud.midiClockSynced) {
             formatClockBpm(out.rightText, sizeof(out.rightText), hud.effectiveClockBpm, true,
                            false);
@@ -418,6 +420,17 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
                            false);
         } else {
             appendStr(out.rightText, 0u, sizeof(out.rightText), "NO SIGNAL");
+        }
+        break;
+    }
+    case HudMode::AutoPatch: {
+        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "AUTO RUIDO PATCH");
+        if (hud.arpRollNum == 0u) {
+            appendStr(out.rightText, 0u, sizeof(out.rightText), "ORIGINAL");
+        } else {
+            const size_t rp = appendStr(out.rightText, 0u, sizeof(out.rightText), "#");
+            appendUInt(out.rightText, rp, sizeof(out.rightText),
+                       static_cast<uint32_t>(hud.arpRollNum));
         }
         break;
     }
@@ -442,7 +455,10 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
 
     out.isRuidoAbout =
         (hud.mode == HudMode::GlobalConfig) && (hud.configSubView == ConfigSubView::Credits);
-    out.isStepBadgeText = (hud.mode == HudMode::GlobalConfig) && !out.showHeaderBar;
+    out.isStepBadgeText =
+        ((hud.mode == HudMode::GlobalConfig) || (hud.mode == HudMode::SaveArmed) ||
+         (hud.mode == HudMode::KeyboardModel && hud.activePunch == KeyPunchKind::None)) &&
+        !out.showHeaderBar;
 
     if (out.isRuidoAbout) {
         out.leftEndX = 10 + 63;

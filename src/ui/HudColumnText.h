@@ -143,14 +143,18 @@ inline void formatSnapshotHeader(const HudState& hud, char* leftMain, size_t lef
     if (rightCap > 0u) {
         rightText[0] = '\0';
     }
-    appendStr(leftMain, 0u, leftMainCap, "SCENE");
     if (hud.mode == HudMode::SaveArmed) {
-        const char* modeLabel = (hud.savePageMode == SavePageMode::Delete) ? "DELETE"
-                                : (hud.savePageMode == SavePageMode::Init) ? "INIT"
-                                                                           : "SAVE";
-        appendStr(rightText, 0u, rightCap, modeLabel);
+        const char* title = (hud.savePageMode == SavePageMode::Delete) ? "DELETE SCENE"
+                            : (hud.savePageMode == SavePageMode::Init) ? "INIT SCENE"
+                                                                       : "SAVE SCENE";
+        const char* step = (hud.savePageMode == SavePageMode::Delete) ? "2 / 3"
+                           : (hud.savePageMode == SavePageMode::Init) ? "3 / 3"
+                                                                      : "1 / 3";
+        appendStr(leftMain, 0u, leftMainCap, title);
+        appendStr(rightText, 0u, rightCap, step);
         return;
     }
+    appendStr(leftMain, 0u, leftMainCap, "SCENE");
     const bool isKeyRecall =
         ((hud.mode == HudMode::KeyboardPlay || hud.mode == HudMode::ShiftMap) &&
          hud.activePunch == KeyPunchKind::SnapshotRecall);

@@ -169,12 +169,11 @@ void formatKeybedTopHeader(const HudState& hud, char* leftMain, size_t leftMainC
             outShowBar = false;
             return;
         }
-        appendStr(leftMain, 0u, leftMainCap, "KEYBOARD");
-        size_t sp = appendStr(leftSuffix, 0u, leftSuffixCap, " ");
-        sp = appendUInt(leftSuffix, sp, leftSuffixCap,
-                        static_cast<uint32_t>(hud.keyboardModel) + 1u);
-        sp = appendStr(leftSuffix, sp, leftSuffixCap, "/");
-        appendUInt(leftSuffix, sp, leftSuffixCap, static_cast<uint32_t>(KeyboardModel::Count));
+        appendStr(leftMain, 0u, leftMainCap, "SELECT KEYBOARD");
+        size_t rp =
+            appendUInt(rightText, 0u, rightCap, static_cast<uint32_t>(hud.keyboardModel) + 1u);
+        rp = appendStr(rightText, rp, rightCap, " / ");
+        appendUInt(rightText, rp, rightCap, static_cast<uint32_t>(KeyboardModel::Count));
         return;
     }
 
@@ -196,13 +195,18 @@ void formatKeybedTopHeader(const HudState& hud, char* leftMain, size_t leftMainC
             return;
         }
         if (hud.shiftFocus == ShiftFocus::Model) {
-            appendStr(leftMain, 0u, leftMainCap, "KEYBOARD");
-            size_t sp = appendStr(leftSuffix, 0u, leftSuffixCap, " ");
-            sp = appendUInt(leftSuffix, sp, leftSuffixCap,
-                            static_cast<uint32_t>(hud.keyboardModel) + 1u);
-            sp = appendStr(leftSuffix, sp, leftSuffixCap, "/");
-            appendUInt(leftSuffix, sp, leftSuffixCap, static_cast<uint32_t>(KeyboardModel::Count));
+            appendStr(leftMain, 0u, leftMainCap, "SELECT KEYBOARD");
             appendStr(rightText, 0u, rightCap, keyboardModelTitle(hud.keyboardModel));
+            return;
+        }
+        if (hud.shiftFocus == ShiftFocus::Undo && hud.arpPageOpen) {
+            appendStr(leftMain, 0u, leftMainCap, "AUTO RUIDO PATCH");
+            if (hud.arpRollNum == 0u) {
+                appendStr(rightText, 0u, rightCap, "ORIGINAL");
+            } else {
+                const size_t rp = appendStr(rightText, 0u, rightCap, "#");
+                appendUInt(rightText, rp, rightCap, static_cast<uint32_t>(hud.arpRollNum));
+            }
             return;
         }
         if (hud.activePunch == KeyPunchKind::SpotlightSolo) {
@@ -445,7 +449,8 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
         if (desc[0] != '\0') {
             cv.drawSansCentered(kFontSansSmall, 120, showPressBar ? 208 : 206, desc, 195u, 0);
         } else {
-            cv.drawSansCentered(kFontSansSmall, 120, 206, "TAP SEL OR TURN SELECT", 138u, 0);
+            cv.drawSansCentered(kFontSansSmall, 120, 206, "TAP SEL OR TURN SELECT TO SWITCH", 138u,
+                                0);
         }
     }
 }

@@ -11,7 +11,7 @@ const wasmPath = new URL('../platforms/sim/web/ruido.wasm', import.meta.url);
 const bytes = fs.readFileSync(wasmPath);
 // Unlinked `-O3 -c` Wasm object includes `.linking` + `.reloc.*` sections (FM-1 `.fwsc` < 600 KiB
 // XIP ceiling is enforced separately in `platforms/fm1/build_fm1.py`).
-assert.ok(bytes.length > 4096 && bytes.length < 768000, `Unexpected wasm size: ${bytes.length}`);
+assert.ok(bytes.length > 4096 && bytes.length < 832000, `Unexpected wasm size: ${bytes.length}`);
 
 const mod = await WebAssembly.compile(bytes);
 const imports = WebAssembly.Module.imports(mod);
@@ -667,8 +667,8 @@ assert.ok(Math.abs(f32[ledsIdx + 27 + 12] - 1.0) < 1e-4);
 assert.ok(Math.abs(f32[ledsIdx + 41] - 0.0) < 1e-4);
 
 // Idle SELECT (encoder 0) steps OSCILLOSCOPE timebase (keeping bottom strip hidden), while
-// unconnected switches ENV/ARP/SEQ/REC (buttons 4, 10, 11, 13) come up to the exact 15% steady
-// glow of assigned buttons and fade back to 0% dark in 120 ms without waking HUD text:
+// unconnected switches ENV/REC (buttons 4, 13) come up to the exact 15% steady glow of assigned
+// buttons and fade back to 0% dark in 120 ms without waking HUD text:
 ex.wasm_ui_button(8, 1); // HOME -> clear latched AudioOutput HUD
 ex.wasm_ui_button(8, 0);
 for (let i = 0; i < 6; i++) {
@@ -701,6 +701,35 @@ assert.equal(f32[summaryIdx + WASM_SUMMARY.SAVE_ARMED], 0.0);
 ex.wasm_ui_encoder(1, 48); // PRESETS +12 detents -> skips deleted SCENE 2 & centers on SCENE 3
 ex.wasm_ui_tick_and_render(0.06);
 assert.ok(f32[summaryIdx + WASM_SUMMARY.VOICE_BASE] < 58.0 && f32[summaryIdx + WASM_SUMMARY.VOICE_BASE] > 52.0);
+
+// Automatic Ruido Patch (`ARP`, button 10) lightweight screen + scoped `SHIFT + ARP` Undo
+for (let i = 0; i < 10; i++) {
+  ex.wasm_ui_tick_and_render(0.06);
+}
+const v0BeforeArp = f32[summaryIdx + WASM_SUMMARY.VOICE_BASE];
+assert.ok(Math.abs(f32[ledsIdx + 27 + 10] - 0.15) < 1e-4);
+ex.wasm_ui_button(10, 1); // 1st ARP tap opens AUTO RUIDO PATCH without altering sound
+ex.wasm_ui_button(10, 0);
+ex.wasm_ui_tick_and_render(0.20);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.VOICE_BASE], v0BeforeArp);
+assert.ok(Math.abs(f32[ledsIdx + 27 + 10] - 1.0) < 1e-4);
+ex.wasm_ui_consume_dirty();
+ex.wasm_ui_button(10, 1); // 2nd ARP tap generates random patch #1
+ex.wasm_ui_button(10, 0);
+assert.equal(ex.wasm_ui_consume_dirty(), 1);
+ex.wasm_ui_tick_and_render(0.20);
+assert.ok(Math.abs(f32[ledsIdx + 27 + 10] - 1.0) < 1e-4);
+ex.wasm_ui_black_key(10, 1); // Hold SHIFT inside flow
+ex.wasm_ui_button(10, 1);    // SHIFT + ARP -> Undo
+ex.wasm_ui_button(10, 0);
+ex.wasm_ui_black_key(10, 0); // Release SHIFT
+assert.equal(ex.wasm_ui_consume_dirty(), 1);
+ex.wasm_ui_tick_and_render(0.05);
+assert.ok(Math.abs(f32[summaryIdx + WASM_SUMMARY.VOICE_BASE] - v0BeforeArp) < 0.25);
+ex.wasm_ui_button(8, 1); // HOME exits AUTO RUIDO PATCH flow
+ex.wasm_ui_button(8, 0);
+ex.wasm_ui_tick_and_render(0.20);
+assert.ok(Math.abs(f32[ledsIdx + 27 + 10] - 0.15) < 1e-4);
 
 console.log(
   `[PASS] Wasm V8 verification (${(bytes.length / 1024).toFixed(1)} KB wasm, ${shades.size} neutral B&W shades).`

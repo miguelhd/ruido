@@ -235,6 +235,15 @@ def compile_screen_script(screen: dict[str, Any], rgb_out_path: pathlib.Path) ->
                 else:
                     raise ValueError(f"{loc}: unknown set_voice field '{k}'")
             lines.append(f"SET_VOICE {voice} " + " ".join(tokens))
+        elif op == "midi_msg":
+            st = int(step["status"])
+            d1 = int(step.get("data1", 0))
+            d2 = int(step.get("data2", 0))
+            lines.append(f"MIDI_MSG {st} {d1} {d2}")
+        elif op == "midi_clock":
+            bpm = float(step.get("bpm", 120.0))
+            ticks = int(step.get("ticks", 24))
+            lines.append(f"MIDI_CLOCK {bpm:.4f} {ticks}")
         else:
             raise ValueError(f"{loc}: unsupported step op '{op}'")
     if not dumped_custom:

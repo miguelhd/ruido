@@ -80,6 +80,10 @@ class HudKeybedView {
     }
 
     bool isShiftActive(const HudState& hud) const noexcept {
+        if (hud.mode == HudMode::AutoPatch && hud.arpPageOpen &&
+            hud.shiftFocus == ShiftFocus::Undo) {
+            return false;
+        }
         return hud.opacity > 0.004f &&
                (hud.shiftHeld || (hud.mode == HudMode::ShiftMap && hud.opacity >= 0.99f));
     }

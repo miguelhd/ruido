@@ -192,6 +192,7 @@ enum class ShiftFocus : uint8_t {
     Tempo = 1, // SHIFT + ALGORITHM (Master Tempo)
     Scene = 2, // SHIFT + PRESETS (Scene Morph)
     Model = 3, // SHIFT + SELECT or SHIFT + OP1..OP3 (Keyboard Model select)
+    Undo = 4,  // SHIFT + ARP (Automatic Ruido Patch Undo)
 };
 
 // Active function displayed in the top HUD header whenever any control or key is touched
@@ -222,7 +223,8 @@ enum class HudMode : uint8_t {
     KeyHold = 23,       // MONO switch Key Hold latch / release toast
     ShiftMap = 24,      // Universal Full-Chassis SHIFT Map overlay while 11th key is held
     MidiSeq = 25,       // Latching SEQ MIDI note monitor & configuration page (ButtonId::Seq)
-    Count = 26
+    AutoPatch = 26,     // Latching lightweight AUTO RUIDO PATCH screen (ButtonId::Arp)
+    Count = 27
 };
 
 // Active momentary punch-in family displayed in the top header during HudMode::KeyboardPlay
@@ -418,6 +420,7 @@ struct HudState {
     bool configPageOpen = false;   // Latching GLOBAL CONFIG menu (ButtonId::GloRight)
     bool selPageOpen = false;      // Latching KEYBOARD MODEL status & guidance page (ButtonId::Sel)
     bool seqPageOpen = false;      // Latching MIDI / SEQ monitor & settings page (ButtonId::Seq)
+    bool arpPageOpen = false;      // Latching lightweight AUTO RUIDO PATCH flow (ButtonId::Arp)
     bool midiActivitySeen = false; // True once any TRS/USB MIDI byte arrives in this session
     uint8_t midiPulseQ8 = 0u;      // [0..255] brief SEQ LED pulse on incoming MIDI notes/clock
     std::array<int8_t, kNumOscillators> midiVoiceNote{-1, -1, -1, -1};
@@ -426,9 +429,13 @@ struct HudState {
     uint8_t midiVoiceHeldMask = 0u;
     uint8_t selWakeSeq = 0u; // Incremented on SEL open or SELECT/ALGORITHM knob interaction
     ScopeTimebase scopeTimebase = ScopeTimebase::Auto; // CRT horizontal timebase (idle SELECT)
-    uint8_t phantomPinSeq = 0u;   // Incremented when an unconnected switch (ENV/ARP/SEQ/REC) fires
-    uint8_t phantomPinIndex = 0u; // 0 = ENV, 1 = ARP, 2 = SEQ, 3 = REC
+    uint8_t phantomPinSeq = 0u;   // Incremented when an unassigned switch (or empty UNDO) fires
+    uint8_t phantomPinIndex = 0u; // Channel index into `kPhantomButtonOrder` / key bases
     uint8_t savePulseQ8 = 128u;   // [0..255] hardware-synced SAVE / LATCH LED pulse phase
+    uint8_t arpRollSeq = 0u;      // Incremented on every ARP roll / undo inside flow
+    uint8_t arpRollNum = 0u;      // [0..255] roll counter in active ARP flow (0 = ORIGINAL)
+    uint8_t arpUndoCount = 0u;    // [0..12] available SHIFT + ARP undo steps inside flow
+    uint8_t arpPulseQ8 = 0u;      // [0..255] brief ARP LED flash pulse on roll / undo
     CapsuleToastKind capsuleToast = CapsuleToastKind::None; // Momentary center stadium capsule
     uint8_t capsuleAlphaQ8 = 0u; // [0..255] 150 ms fade-in -> 1.0 s hold -> 150 ms fade-out
 };
@@ -439,7 +446,7 @@ constexpr bool hasSnapshotResultToast(const HudState& hud) noexcept {
 
 constexpr bool hasNonHomePageOpen(const HudState& hud) noexcept {
     return hud.fxPageOpen || hud.panPageOpen || hud.lfoPageOpen || hud.editPageOpen ||
-           hud.configPageOpen || hud.selPageOpen || hud.seqPageOpen;
+           hud.configPageOpen || hud.selPageOpen || hud.seqPageOpen || hud.arpPageOpen;
 }
 
 constexpr bool hasPinnedPageOpen(const HudState& hud) noexcept {

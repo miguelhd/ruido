@@ -152,7 +152,8 @@ void stepAndComputePanelLeds(float dtSec, const LedInputContext& ctx, LedSmoothS
 
     const bool nonHomePageOpen = ctx.hud.fxPageOpen || ctx.hud.selPageOpen || ctx.hud.lfoPageOpen ||
                                  ctx.hud.editPageOpen || ctx.hud.panPageOpen ||
-                                 ctx.hud.configPageOpen || ctx.hud.seqPageOpen || ctx.hud.saveArmed;
+                                 ctx.hud.configPageOpen || ctx.hud.seqPageOpen ||
+                                 ctx.hud.arpPageOpen || ctx.hud.saveArmed;
     outLeds.buttonLeds[static_cast<size_t>(ButtonId::Home)] = nonHomePageOpen ? 0.15f : 1.0f;
     if (ctx.hud.saveArmed) {
         outLeds.buttonLeds[static_cast<size_t>(ButtonId::Save)] =
@@ -176,6 +177,15 @@ void stepAndComputePanelLeds(float dtSec, const LedInputContext& ctx, LedSmoothS
             clampf(0.15f + 0.55f * pulse01, 0.15f, 0.70f);
     } else {
         outLeds.buttonLeds[static_cast<size_t>(ButtonId::Seq)] = 0.0f;
+    }
+
+    // ARP button (Automatic Ruido Patch): 100% open while in ARP flow, 15% steady rest glow
+    if (ctx.hud.arpPageOpen) {
+        outLeds.buttonLeds[static_cast<size_t>(ButtonId::Arp)] = 1.0f;
+    } else {
+        const float arpPulse01 = static_cast<float>(ctx.hud.arpPulseQ8) * (1.0f / 255.0f);
+        outLeds.buttonLeds[static_cast<size_t>(ButtonId::Arp)] =
+            clampf(0.15f + 0.85f * arpPulse01, 0.15f, 1.0f);
     }
 
     // FX button (MS-20 Dual Filter Page): 100% open, 15% parked rest, 21%..37% tertiary breathing

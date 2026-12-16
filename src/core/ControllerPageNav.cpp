@@ -5,14 +5,105 @@
 namespace ruido {
 
 KnobBankMode RuidoController::baseKnobBank() const noexcept {
-    return (hud_.configPageOpen || hud_.selPageOpen || hud_.saveArmed) ? KnobBankMode::None
-           : hud_.fxPageOpen                                           ? KnobBankMode::VoiceFilter
-           : hud_.panPageOpen                                          ? KnobBankMode::Panning
-           : hud_.editPageOpen                                         ? KnobBankMode::Amplitude
-           : hud_.lfoPageOpen                                          ? KnobBankMode::Lfo
-           : hud_.seqPageOpen                                          ? KnobBankMode::MidiSeq
+    return (hud_.configPageOpen || hud_.selPageOpen || hud_.saveArmed || hud_.arpPageOpen)
+               ? KnobBankMode::None
+           : hud_.fxPageOpen   ? KnobBankMode::VoiceFilter
+           : hud_.panPageOpen  ? KnobBankMode::Panning
+           : hud_.editPageOpen ? KnobBankMode::Amplitude
+           : hud_.lfoPageOpen  ? KnobBankMode::Lfo
+           : hud_.seqPageOpen  ? KnobBankMode::MidiSeq
            : hud_.freqPageOpen ? knobBankForHomeTarget(hud_.homeTarget)
                                : KnobBankMode::Frequency;
+}
+
+void RuidoController::exitAutoPatchFlow() noexcept {
+    hud_.arpPageOpen = false;
+    hud_.arpRollNum = 0u;
+    hud_.arpUndoCount = 0u;
+    hud_.arpPulseQ8 = 0u;
+    autoPatch_.clearUndo();
+    if (latchedHudMode_ == HudMode::AutoPatch) {
+        setLatchedPage(HudMode::None, ButtonId::Count);
+    }
+}
+
+void RuidoController::triggerAutoRuidoPatch() noexcept {
+    if (hud_.configPageOpen && (hud_.configSubView == ConfigSubView::FactoryResetConfirm ||
+                                hud_.configSubView == ConfigSubView::CleanInitConfirm)) {
+        return;
+    }
+    if (!hud_.arpPageOpen) {
+        resetPageNav();
+        hud_.arpPageOpen = true;
+        hud_.arpRollNum = 0u;
+        hud_.arpUndoCount = 0u;
+        hud_.arpPulseQ8 = 0u;
+        autoPatch_.clearUndo();
+        hud_.knobBank = KnobBankMode::None;
+        latchSwitchHud(HudMode::AutoPatch, ButtonId::Arp);
+        return;
+    }
+    const bool onCleanScene =
+        !snapshots_.isDirty() && snapshots_.isSlotOccupied(snapshots_.activeSlot());
+    const PatchSnapshot prevSnap =
+        onCleanScene ? snapshots_.slotBinary(snapshots_.activeSlot()) : encodePatchSnapshot(state_);
+    autoPatch_.stirEntropy(prevSnap.crc32 ^ arpTickCounter_);
+    snapshots_.cancelMomentaryIfActive(state_);
+    autoPatch_.pushUndo(prevSnap, snapshots_.activeSlot(), snapshots_.isDirty(), hud_.arpRollNum);
+
+    PatchFrame next{};
+    (void)autoPatch_.generateNext(next);
+    applyPatchFrame(next, state_);
+    snapshots_.notifyManualEdit(state_);
+    snapshots_.syncHud(hud_);
+    livePatchDirty_ = true;
+
+    hud_.arpRollNum = (hud_.arpRollNum < 255u) ? static_cast<uint8_t>(hud_.arpRollNum + 1u) : 255u;
+    ++hud_.arpRollSeq;
+    hud_.arpUndoCount = autoPatch_.undoCount();
+    hud_.arpPulseQ8 = 255u;
+    hud_.knobBank = KnobBankMode::None;
+    latchSwitchHud(HudMode::AutoPatch, ButtonId::Arp);
+    keyboard_.evaluate(state_, hud_);
+    publishState();
+}
+
+void RuidoController::undoAutoRuidoPatch() noexcept {
+    if (!hud_.arpPageOpen) {
+        triggerUnassignedFeedback(phantomPinSlot(ButtonId::Arp));
+        return;
+    }
+    hud_.shiftFocus = ShiftFocus::Undo;
+    ArpUndoEntry entry{};
+    if (!autoPatch_.popUndo(entry)) {
+        hud_.arpUndoCount = 0u;
+        hud_.mode = HudMode::AutoPatch;
+        hud_.knobBank = KnobBankMode::None;
+        env_.latchPage();
+        triggerUnassignedFeedback(phantomPinSlot(ButtonId::Arp));
+        return;
+    }
+
+    if (!entry.wasDirty && snapshots_.isSlotOccupied(entry.activeSlot) &&
+        snapshots_.slotBinary(entry.activeSlot).crc32 == entry.snapshot.crc32) {
+        snapshots_.selectActiveSlotImmediate(entry.activeSlot, state_);
+    } else {
+        snapshots_.cancelMomentaryIfActive(state_);
+        applyPatchFrame(decodePatchSnapshot(entry.snapshot), state_);
+        snapshots_.notifyManualEdit(state_);
+    }
+    snapshots_.syncHud(hud_);
+    livePatchDirty_ = true;
+    keyboard_.evaluate(state_, hud_);
+    publishState();
+
+    hud_.arpRollNum = entry.prevRollNum;
+    ++hud_.arpRollSeq;
+    hud_.arpUndoCount = autoPatch_.undoCount();
+    hud_.arpPulseQ8 = 255u;
+    hud_.mode = HudMode::AutoPatch;
+    hud_.knobBank = KnobBankMode::None;
+    env_.latchPage();
 }
 
 void RuidoController::exitConfigSubView() noexcept {
@@ -38,6 +129,7 @@ void RuidoController::performFactoryReset() noexcept {
     snapshots_.reset();
     applyPatchFrame(decodePatchSnapshot(snapshots_.slotBinary(0u)), state_);
     snapshots_.syncHud(hud_);
+    exitAutoPatchFlow();
     ledSmooth_.reset(state_);
     savedSlotMask_ = 0x0Fu;
     settingsDirty_ = true;
@@ -61,6 +153,7 @@ void RuidoController::performCleanInit() noexcept {
     midiNotes_.syncConfig(hud_.config);
     snapshots_.resetEmpty(state_);
     snapshots_.syncHud(hud_);
+    exitAutoPatchFlow();
     ledSmooth_.reset(state_);
     savedSlotMask_ = 0x0Fu;
     settingsDirty_ = true;
@@ -72,6 +165,7 @@ void RuidoController::performCleanInit() noexcept {
 
 void RuidoController::closeAllPages() noexcept {
     exitConfigSubView();
+    exitAutoPatchFlow();
     hud_.homeTarget = HomeTarget::Frequency;
     hud_.freqPageOpen = hud_.fxPageOpen = hud_.panPageOpen = false;
     hud_.lfoPageOpen = hud_.editPageOpen = hud_.configPageOpen = hud_.selPageOpen = false;
@@ -115,6 +209,7 @@ void RuidoController::syncFocusedColumnMask() noexcept {
 
 void RuidoController::resetPageNav() noexcept {
     selectTickAccum_ = targetTickAccum_ = lfoRateTickAccum_ = configTickAccum_ = 0;
+    freqTickAccum_.fill(0);
     closeAllPages();
     hud_.saveArmed = false;
     if (!hud_.rateHoldActive || (hud_.capsuleToast != CapsuleToastKind::Fine &&
@@ -190,7 +285,8 @@ void RuidoController::restoreOrDissolveHud() noexcept {
     if (keyboard_.isShiftHeld()) {
         dismissedByHome_ = false;
         hud_.knobBank = KnobBankMode::None;
-        hud_.mode = HudMode::ShiftMap;
+        hud_.mode = (hud_.arpPageOpen && hud_.shiftFocus == ShiftFocus::Undo) ? HudMode::AutoPatch
+                                                                              : HudMode::ShiftMap;
         clearKnobFocus();
         env_.latchPage();
         return;
@@ -284,7 +380,9 @@ void RuidoController::onButtonEvent(ButtonId button, bool pressed) noexcept {
         }
         if (keyboard_.isShiftHeld()) {
             hud_.knobBank = KnobBankMode::None;
-            hud_.mode = HudMode::ShiftMap;
+            hud_.mode = (hud_.arpPageOpen && hud_.shiftFocus == ShiftFocus::Undo)
+                            ? HudMode::AutoPatch
+                            : HudMode::ShiftMap;
             env_.latchPage();
         }
         return;
@@ -295,6 +393,10 @@ void RuidoController::onButtonEvent(ButtonId button, bool pressed) noexcept {
     }
 
     if (keyboard_.isShiftHeld()) {
+        if (button == ButtonId::Arp) {
+            undoAutoRuidoPatch();
+            return;
+        }
         triggerUnassignedFeedback(phantomPinSlot(button));
         return;
     }
@@ -490,7 +592,12 @@ void RuidoController::onButtonEvent(ButtonId button, bool pressed) noexcept {
         return;
     }
 
-    // Unconnected switches (ENV, ARP, REC): leave open pages, armed SAVE, HUD mode, and audio
+    if (button == ButtonId::Arp) {
+        triggerAutoRuidoPatch();
+        return;
+    }
+
+    // Unconnected switches (ENV, REC): leave open pages, armed SAVE, HUD mode, and audio
     // 100% undisturbed while firing a tactile capacitive CRT beam ripple + local LED glint.
     triggerUnassignedFeedback(phantomPinSlot(button));
 }

@@ -10,16 +10,134 @@
 
 namespace ruido {
 
+// Decade-aligned whole-Hz oscillator step ladder for Standard gear (1 Hz .. 20,000 Hz, 124
+// detents = ~5.17 turns). Every band boundary is a common multiple of adjacent step sizes so
+// stepping CW and CCW across boundaries is 100% reversible and never leaves fractional Hz:
+//   1..20: 1 Hz, 20..50: 2 Hz, 50..100: 5 Hz, 100..200: 10 Hz, 200..500: 20 Hz,
+//   500..1000: 50 Hz, 1000..2000: 100 Hz, 2000..5000: 200 Hz, 5000..10000: 500 Hz,
+//   10000..20000: 1000 Hz (in centi-Hz where 100 = 1 Hz, exact in float & int32_t).
+inline int32_t voiceFreqStepCentiHz(int32_t cHz, int32_t dir) noexcept {
+    const int32_t probe = (dir < 0) ? (cHz - 1) : cHz;
+    if (probe < 2000) {
+        return 100; // 1 .. 20 Hz: 1 Hz
+    }
+    if (probe < 5000) {
+        return 200; // 20 .. 50 Hz: 2 Hz
+    }
+    if (probe < 10000) {
+        return 500; // 50 .. 100 Hz: 5 Hz
+    }
+    if (probe < 20000) {
+        return 1000; // 100 .. 200 Hz: 10 Hz
+    }
+    if (probe < 50000) {
+        return 2000; // 200 .. 500 Hz: 20 Hz
+    }
+    if (probe < 100000) {
+        return 5000; // 500 .. 1000 Hz: 50 Hz
+    }
+    if (probe < 200000) {
+        return 10000; // 1000 .. 2000 Hz: 100 Hz
+    }
+    if (probe < 500000) {
+        return 20000; // 2000 .. 5000 Hz: 200 Hz
+    }
+    if (probe < 1000000) {
+        return 50000; // 5000 .. 10000 Hz: 500 Hz
+    }
+    return 100000; // 10000 .. 20000 Hz: 1000 Hz
+}
+
 // Strictly linear 3-gear X4 quadrature encoder scaling (96 steps = 360 deg; zero velocity accel):
-//   Fine (Hold OCT-)   : ~63 cents/turn audio (~0.66 cents/step)
-//   Standard           : ~2.7 oct/turn audio (musical pitch sweeping)
-//   Coarse (Hold OCT+) : ~1.35 turns full 18.6-octave sweep (0.05 Hz <-> 20 kHz)
-inline void adjustVoiceFrequency(VoiceParams& vp, int32_t ticks, KnobRate rate) noexcept {
-    const float steps = static_cast<float>(ticks);
-    const float octPerStep =
-        (rate == KnobRate::Fine) ? 0.00055f : ((rate == KnobRate::Coarse) ? 0.14500f : 0.02850f);
-    const float nextHz = vp.frequencyHz * fastExp2(steps * octPerStep);
-    vp.frequencyHz = clampf(nextHz, kAudioFreqMinHz, kAudioFreqMaxHz);
+//   Fine (Hold OCT-)   : ~63 cents/turn continuous audio (~0.66 cents/step, 0.05 Hz .. 20 kHz)
+//   Standard           : whole-number Hz detents only (1 Hz .. 20 kHz, ~5.17 turns)
+//   Coarse (Hold OCT+) : ~1.35 turns full 18.6-octave continuous sweep (0.05 Hz <-> 20 kHz)
+template <typename AccumInt>
+inline void adjustVoiceFrequency(VoiceParams& vp, int32_t ticks, KnobRate rate,
+                                 AccumInt& accum) noexcept {
+    if (ticks == 0) {
+        return;
+    }
+    if (rate != KnobRate::Standard) {
+        accum = static_cast<AccumInt>(0);
+        const float steps = static_cast<float>(ticks);
+        const float octPerStep = (rate == KnobRate::Fine) ? 0.00055f : 0.14500f;
+        const float nextHz = vp.frequencyHz * fastExp2(steps * octPerStep);
+        vp.frequencyHz = clampf(nextHz, kAudioFreqMinHz, kAudioFreqMaxHz);
+        return;
+    }
+
+    constexpr int32_t kDetentThreshold = 4;
+    constexpr int32_t kStdMinCHz = 100;     // 1 Hz whole-number floor in Standard
+    constexpr int32_t kStdMaxCHz = 2000000; // 20,000 Hz ceiling
+
+    int32_t cHz = static_cast<int32_t>(
+        clampf(vp.frequencyHz, kAudioFreqMinHz, kAudioFreqMaxHz) * 100.0f + 0.5f);
+    int32_t acc = static_cast<int32_t>(accum);
+    if ((ticks > 0 && acc < 0) || (ticks < 0 && acc > 0)) {
+        acc = 0;
+    }
+    acc += ticks;
+    const int32_t steps = acc / kDetentThreshold;
+    if (steps == 0) {
+        if ((cHz <= kStdMinCHz && acc < 0) || (cHz >= kStdMaxCHz && acc > 0)) {
+            acc = 0;
+        }
+        accum = static_cast<AccumInt>(acc);
+        return;
+    }
+    acc -= steps * kDetentThreshold;
+    const int32_t dir = (steps > 0) ? 1 : -1;
+    const int32_t count = (steps > 0) ? steps : -steps;
+    bool crossedIntoWholeRange = false;
+    for (int32_t i = 0; i < count; ++i) {
+        if (dir > 0) {
+            if (cHz < kStdMinCHz) {
+                cHz = kStdMinCHz;
+            } else {
+                const int32_t step = voiceFreqStepCentiHz(cHz, 1);
+                cHz = ((cHz / step) + 1) * step;
+            }
+            crossedIntoWholeRange = true;
+            if (cHz >= kStdMaxCHz) {
+                cHz = kStdMaxCHz;
+                if (acc > 0) {
+                    acc = 0;
+                }
+                break;
+            }
+        } else {
+            if (cHz < kStdMinCHz) {
+                if (acc < 0) {
+                    acc = 0;
+                }
+                break;
+            }
+            if (cHz == kStdMinCHz) {
+                cHz = kStdMinCHz;
+                crossedIntoWholeRange = true;
+                if (acc < 0) {
+                    acc = 0;
+                }
+                break;
+            }
+            const int32_t step = voiceFreqStepCentiHz(cHz, -1);
+            const int32_t rem = cHz % step;
+            cHz = (rem == 0) ? (cHz - step) : (cHz - rem);
+            crossedIntoWholeRange = true;
+            if (cHz <= kStdMinCHz) {
+                cHz = kStdMinCHz;
+                if (acc < 0) {
+                    acc = 0;
+                }
+                break;
+            }
+        }
+    }
+    accum = static_cast<AccumInt>(acc);
+    if (crossedIntoWholeRange && cHz >= kStdMinCHz) {
+        vp.frequencyHz = static_cast<float>(cHz / 100);
+    }
 }
 
 inline float adjustFilterCutoff(float currentHz, int32_t ticks, KnobRate rate) noexcept {
@@ -268,8 +386,9 @@ inline int32_t stepClampedDetent(int32_t currentVal, int32_t maxVal, int32_t tic
     return next;
 }
 
-inline void applyHomeKnobDelta(HomeTarget target, VoiceParams& vp, int32_t ticks,
-                               KnobRate rate) noexcept {
+template <typename AccumInt>
+inline void applyHomeKnobDelta(HomeTarget target, VoiceParams& vp, int32_t ticks, KnobRate rate,
+                               AccumInt& freqAccum) noexcept {
     switch (target) {
     case HomeTarget::Width:
         vp.pulseWidth = adjustLinear01(vp.pulseWidth, ticks, rate, kPulseWidthMin, kPulseWidthMax);
@@ -279,7 +398,7 @@ inline void applyHomeKnobDelta(HomeTarget target, VoiceParams& vp, int32_t ticks
         break;
     case HomeTarget::Frequency:
     case HomeTarget::Count:
-        adjustVoiceFrequency(vp, ticks, rate);
+        adjustVoiceFrequency(vp, ticks, rate, freqAccum);
         break;
     }
 }

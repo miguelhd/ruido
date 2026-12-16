@@ -47,6 +47,7 @@ size_t strlen(const char* s) {
 } // extern "C"
 
 // Unity-include the 100% platform-independent Ruido C++17 sources
+#include "core/AutoPatch.cpp"
 #include "core/ControllerEncoder.cpp"
 #include "core/ControllerPageNav.cpp"
 #include "core/KeyboardCircuitLab.cpp"
