@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.3 (`FM-1_312`) — 2026-12-16
+
+Fixes a spurious die-spin animation on the `AUTO RUIDO PATCH` screen.
+
+- **Fixed spurious `ARP` die spin on entry:** Opening `AUTO RUIDO PATCH` from another screen or from the idle oscilloscope after previous rolls no longer triggers an unintended spin animation. The die now stays still on entry (`ORIGINAL`) and only spins when generating a new patch or stepping back with `SHIFT + ARP`.
+
+User Guide: https://noisexrecords.com/ruido
+
+Questions, ideas, or feedback? Feel free to reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
+
 ## v0.9.2 (`FM-1_312`) — 2026-12-16
 
 UI cleanup on multi-page headers.

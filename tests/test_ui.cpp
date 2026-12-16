@@ -3219,6 +3219,60 @@ void testAutoRuidoPatchAndUndo() {
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);  // Enter FactoryResetConfirm
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 24); // Confirm 6 detents
     CHECK(!ctrl.hud().arpPageOpen && ctrl.hud().arpUndoCount == 0u);
+
+    // 8. Opening ARP from another screen or idle NEVER spins the die; only rolls & undo spin
+    {
+        ruido::HudAutoPatchView dieView{};
+        dieView.reset();
+        CHECK(ctrl.hud().arpRollSeq > 0u);
+
+        // Open ARP at ORIGINAL when arpRollSeq > 0 -> must not spin
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+        dieView.update(0.016f, ctrl.state(), ctrl.hud());
+        CHECK(!dieView.isTumbling());
+
+        // Tap ARP while open -> generates patch #1 and spins, then settles
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+        dieView.update(0.016f, ctrl.state(), ctrl.hud());
+        CHECK(dieView.isTumbling());
+        for (int f = 0; f < 40; ++f) {
+            ctrl.tick(0.016f, zeroTel);
+            dieView.update(0.016f, ctrl.state(), ctrl.hud());
+        }
+        CHECK(!dieView.isTumbling());
+
+        // Exit to idle (clearImmediate resets lastRollSeq_=0), open FX, then re-open ARP -> no spin
+        ctrl.onButtonEvent(ruido::ButtonId::Home, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Home, false);
+        dieView.clearImmediate();
+        ctrl.onButtonEvent(ruido::ButtonId::Fx, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Fx, false);
+        dieView.update(0.016f, ctrl.state(), ctrl.hud());
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+        dieView.update(0.016f, ctrl.state(), ctrl.hud());
+        CHECK(!dieView.isTumbling());
+
+        // Generating #1 spins, and SHIFT + ARP undo spins
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+        dieView.update(0.016f, ctrl.state(), ctrl.hud());
+        CHECK(dieView.isTumbling());
+        for (int f = 0; f < 40; ++f) {
+            ctrl.tick(0.016f, zeroTel);
+            dieView.update(0.016f, ctrl.state(), ctrl.hud());
+        }
+        CHECK(!dieView.isTumbling());
+
+        ctrl.onBlackKeyEvent(static_cast<ruido::BlackKeyId>(ruido::kShiftBlackKeyIdx), true);
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+        dieView.update(0.016f, ctrl.state(), ctrl.hud());
+        CHECK(dieView.isTumbling());
+        ctrl.onBlackKeyEvent(static_cast<ruido::BlackKeyId>(ruido::kShiftBlackKeyIdx), false);
+    }
 }
 
 void testAudioOffDimsAllFeatureVisualizations() {
