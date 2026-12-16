@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.9.2 (`FM-1_312`) — 2026-12-16
+
+Adds a random patch generator along with tuning, display, and UI fixes.
+
+- **Random patch generator (`ARP`):** Tap `ARP` to open `AUTO RUIDO PATCH`, then tap again to generate a new sound. Hold `SHIFT + ARP` to undo back to your original patch.
+- **Whole-number frequency tuning:** Fixed standard knob turns to land on whole-number Hz values, keeping `FINE` and `COARSE` continuous.
+- **Audio-off display dimming:** Active screen visuals now dim cleanly when audio is stopped while keeping headers and menus bright.
+- **UI cleanup:** Clearer titles and guidance across the Save Scene, Keyboard Select, and MIDI screens, and removed redundant page-indicator dots on Save Scene and Keyboard Select.
+
+User Guide: https://noisexrecords.com/ruido
+
+Questions, ideas, or feedback? Reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
+
 ## v0.9.0 (`FM-1_312`) — 2026-12-07
 
 Play Ruido from external MIDI gear, monitor incoming notes live on the new `SEQ` screen, and enjoy tighter clock sync and smoother controls.
