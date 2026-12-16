@@ -343,8 +343,8 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
     const auto modelIdx = static_cast<uint8_t>(frameHud.keyboardModel);
     constexpr uint8_t kModelCount = static_cast<uint8_t>(KeyboardModel::Count);
 
-    // 1. Swappable Model Carousel & Clean Subtitle (`y = 33..69`)
-    if (y1 > 30 && y0 < 72) {
+    // 1. Swappable Model Carousel & Clean Subtitle (`y = 33..59`)
+    if (y1 > 30 && y0 < 62) {
         if (modelIdx > 0u) {
             cv.drawSans(kFontSansMedium, kKeybedCarouselArrowLeftX, kKeybedCarouselArrowY, "<",
                         132u, 0);
@@ -355,19 +355,6 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
         }
         cv.drawSansCentered(kFontSansBold, 120, kKeybedCarouselTitleY, spec.title, 255u, 0);
         cv.drawSansCentered(kFontSansSmall, 120, 50, spec.subtitle, 168u, 1);
-
-        constexpr float kBeadSpacing = 14.0f;
-        const float firstX = 120.0f - 0.5f * static_cast<float>(kModelCount - 1u) * kBeadSpacing;
-        for (uint8_t m = 0u; m + 1u < kModelCount; ++m) {
-            const float fx0 = firstX + static_cast<float>(m) * kBeadSpacing + 3.0f;
-            const float fx1 = firstX + static_cast<float>(m + 1u) * kBeadSpacing - 3.0f;
-            cv.drawHorizontalFilament(fx0, fx1, 66.0f, 40.0f, 0.55f, true);
-        }
-        for (uint8_t m = 0u; m < kModelCount; ++m) {
-            const float sx = firstX + static_cast<float>(m) * kBeadSpacing;
-            const bool sel = (m == modelIdx);
-            cv.drawOpticalBead(sx, 66.0f, sel ? 0.98f : 0.28f, sel ? 2.05f : 1.10f);
-        }
     }
 
     // 2. Top-Row Brackets: 3 Pressure Clusters across Left Bay + LATCH / TAP / SHIFT above Right
