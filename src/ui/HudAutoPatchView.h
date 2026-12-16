@@ -49,6 +49,8 @@ class HudAutoPatchView {
 
     float phase() const noexcept { return phase_; }
 
+    bool isTumbling() const noexcept { return tumbleT_ < 0.999f; }
+
     void update(float dtClamped, const EngineControlState& control,
                 const HudState& effectiveHud) noexcept {
         const bool active = isActive(effectiveHud);
@@ -64,55 +66,7 @@ class HudAutoPatchView {
             return;
         }
 
-        if (active && effectiveHud.arpRollSeq != lastRollSeq_) {
-            const arp_die::DiePose& p = arp_die::kPoses[effectiveHud.arpRollNum % 6u];
-            if (!primed_) {
-                primed_ = true;
-                lastRollSeq_ = effectiveHud.arpRollSeq;
-                lastRollNum_ = effectiveHud.arpRollNum;
-                startPitch_ = p.pitchTurns - 0.24f;
-                startYaw_ = p.yawTurns - 0.58f;
-                startRoll_ = p.rollTurns;
-                tgtPitch_ = p.pitchTurns;
-                tgtYaw_ = p.yawTurns;
-                tgtRoll_ = p.rollTurns;
-                tumbleT_ = 0.0f;
-            } else {
-                const float ease = arp_die::easeOutQuad(tumbleT_);
-                const float curPitch =
-                    arp_die::wrapSignedTurns(startPitch_ + ease * (tgtPitch_ - startPitch_));
-                const float curYaw =
-                    arp_die::wrapSignedTurns(startYaw_ + ease * (tgtYaw_ - startYaw_));
-                const float curRoll =
-                    arp_die::wrapSignedTurns(startRoll_ + ease * (tgtRoll_ - startRoll_) +
-                                             arp_die::rollArcOffset(tumbleT_, startYaw_, tgtYaw_));
-
-                const bool isUndo = (effectiveHud.arpRollNum < lastRollNum_);
-                lastRollSeq_ = effectiveHud.arpRollSeq;
-                lastRollNum_ = effectiveHud.arpRollNum;
-
-                float dYaw = arp_die::wrapSignedTurns(p.yawTurns - curYaw);
-                if (!isUndo) {
-                    while (dYaw < 0.42f) {
-                        dYaw += 1.0f;
-                    }
-                } else {
-                    while (dYaw > -0.42f) {
-                        dYaw -= 1.0f;
-                    }
-                }
-                const float dPitch = arp_die::wrapSignedTurns(p.pitchTurns - curPitch);
-                const float dRoll = arp_die::wrapSignedTurns(p.rollTurns - curRoll);
-
-                startPitch_ = curPitch;
-                startYaw_ = curYaw;
-                startRoll_ = curRoll;
-                tgtPitch_ = curPitch + dPitch;
-                tgtYaw_ = curYaw + dYaw;
-                tgtRoll_ = curRoll + dRoll;
-                tumbleT_ = 0.0f;
-            }
-        } else if (active && !primed_) {
+        if (active && !primed_) {
             primed_ = true;
             lastRollSeq_ = effectiveHud.arpRollSeq;
             lastRollNum_ = effectiveHud.arpRollNum;
@@ -124,6 +78,40 @@ class HudAutoPatchView {
             tgtYaw_ = p.yawTurns;
             tgtRoll_ = p.rollTurns;
             tumbleT_ = 1.0f;
+        } else if (active && effectiveHud.arpRollSeq != lastRollSeq_) {
+            const arp_die::DiePose& p = arp_die::kPoses[effectiveHud.arpRollNum % 6u];
+            const float ease = arp_die::easeOutQuad(tumbleT_);
+            const float curPitch =
+                arp_die::wrapSignedTurns(startPitch_ + ease * (tgtPitch_ - startPitch_));
+            const float curYaw = arp_die::wrapSignedTurns(startYaw_ + ease * (tgtYaw_ - startYaw_));
+            const float curRoll =
+                arp_die::wrapSignedTurns(startRoll_ + ease * (tgtRoll_ - startRoll_) +
+                                         arp_die::rollArcOffset(tumbleT_, startYaw_, tgtYaw_));
+
+            const bool isUndo = (effectiveHud.arpRollNum < lastRollNum_);
+            lastRollSeq_ = effectiveHud.arpRollSeq;
+            lastRollNum_ = effectiveHud.arpRollNum;
+
+            float dYaw = arp_die::wrapSignedTurns(p.yawTurns - curYaw);
+            if (!isUndo) {
+                while (dYaw < 0.42f) {
+                    dYaw += 1.0f;
+                }
+            } else {
+                while (dYaw > -0.42f) {
+                    dYaw -= 1.0f;
+                }
+            }
+            const float dPitch = arp_die::wrapSignedTurns(p.pitchTurns - curPitch);
+            const float dRoll = arp_die::wrapSignedTurns(p.rollTurns - curRoll);
+
+            startPitch_ = curPitch;
+            startYaw_ = curYaw;
+            startRoll_ = curRoll;
+            tgtPitch_ = curPitch + dPitch;
+            tgtYaw_ = curYaw + dYaw;
+            tgtRoll_ = curRoll + dRoll;
+            tumbleT_ = 0.0f;
         }
 
         if (tumbleT_ < 1.0f) {
