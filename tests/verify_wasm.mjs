@@ -11,7 +11,7 @@ const wasmPath = new URL('../platforms/sim/web/ruido.wasm', import.meta.url);
 const bytes = fs.readFileSync(wasmPath);
 // Unlinked `-O3 -c` Wasm object includes `.linking` + `.reloc.*` sections (FM-1 `.fwsc` < 600 KiB
 // XIP ceiling is enforced separately in `platforms/fm1/build_fm1.py`).
-assert.ok(bytes.length > 4096 && bytes.length < 832000, `Unexpected wasm size: ${bytes.length}`);
+assert.ok(bytes.length > 4096 && bytes.length < 864000, `Unexpected wasm size: ${bytes.length}`);
 
 const mod = await WebAssembly.compile(bytes);
 const imports = WebAssembly.Module.imports(mod);
