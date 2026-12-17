@@ -968,7 +968,7 @@ template <typename CheckFn> inline void runGlobalFiveModesAndConfigMenuTests(Che
     RTEST_CHECK(ctrl.hud().configCursor == 8u);
     RTEST_CHECK(std::strcmp(ruido::globalConfigItemLabel(ruido::ConfigItemId::Credits), "About") ==
                 0);
-    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.9.3") == 0);
+    RTEST_CHECK(std::strcmp(ruido::kRuidoVersionStr, "0.9.4") == 0);
     RTEST_CHECK(ruido::measureSansText(ruido::kFontSansMedium, "Hern\xC3\xA1ndez", 0) ==
                 ruido::measureSansText(ruido::kFontSansMedium, "Hernandez", 0));
     ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 4);
@@ -2634,6 +2634,32 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
     // OP3 Ratio Lock (pulls detuned Osc 2 = 131.06 Hz onto pure 2/1 = 130.00 Hz relative to 65.00
     // Hz after lines 2361/2372 Standard Knob1 +8/-8 detents snapped Osc 1 onto 65 Hz)
     RTEST_CHECK(nearF(ctrl.state().voices[0].frequencyHz, 65.0f, 0.01f));
+    ctrl.onBlackKeyPressure(ruido::BlackKeyId::Op3, 0.45f);
+    ctrl.tick(0.016f, tel);
+    {
+        float w1Min = ctrl.leds().whiteKeyLeds[1], w1Max = w1Min;
+        float w2Min = ctrl.leds().whiteKeyLeds[2], w2Max = w2Min;
+        float p0Min = ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Fx)];
+        float p0Max = p0Min;
+        float maxColDiff = 0.0f;
+        for (int step = 0; step < 6; ++step) {
+            ctrl.tick(0.025f, tel);
+            const float w1 = ctrl.leds().whiteKeyLeds[1];
+            const float w2 = ctrl.leds().whiteKeyLeds[2];
+            const float p0 = ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Fx)];
+            const float p1 = ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Sel)];
+            w1Min = std::min(w1Min, w1);
+            w1Max = std::max(w1Max, w1);
+            w2Min = std::min(w2Min, w2);
+            w2Max = std::max(w2Max, w2);
+            p0Min = std::min(p0Min, p0);
+            p0Max = std::max(p0Max, p0);
+            maxColDiff = std::max(maxColDiff, std::fabs(p0 - p1));
+        }
+        RTEST_CHECK(!nearF(w1Min, 0.65f, 0.02f) && (w1Max - w1Min) > 0.15f);
+        RTEST_CHECK(!nearF(w2Min, 0.65f, 0.02f) && (w2Max - w2Min) > 0.15f);
+        RTEST_CHECK((p0Max - p0Min) > 0.08f && maxColDiff > 0.05f);
+    }
     ctrl.onBlackKeyPressure(ruido::BlackKeyId::Op3, 1.0f);
     RTEST_CHECK(ctrl.hud().activePunch == ruido::KeyPunchKind::RatioMagnet);
     RTEST_CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::Frequency);
@@ -2669,11 +2695,16 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
     ctrl.tick(0.016f, tel);
     verifyRestored();
 
-    // OP6 (UNISON: collapses Osc 2-4 pitches onto Osc 1 ~55 Hz + centers pan, undimmed scope!)
+    // OP6 (UNISON: collapses Osc 2-4 pitches onto Osc 1 ~55 Hz + centers pan + center LEDs!)
     ctrl.onBlackKeyPressure(ruido::BlackKeyId::Op6, 1.0f);
     ctrl.tick(0.016f, tel);
     RTEST_CHECK(ctrl.hud().activePunch == ruido::KeyPunchKind::MonoFocus);
     RTEST_CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::Frequency);
+    RTEST_CHECK(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Env)] >
+                    ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Edit)] + 0.70f &&
+                ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Lfo)] >
+                    ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::GloRight)] + 0.70f);
+    RTEST_CHECK(ctrl.leds().blackKeyLeds[3] > 0.80f && ctrl.leds().blackKeyLeds[0] < 0.10f);
     {
         char lm[24]{}, ls[16]{}, rt[32]{};
         bool sb = false;
@@ -2699,6 +2730,14 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
     RTEST_CHECK(ctrl.hud().activePunch == ruido::KeyPunchKind::DetuneChorus);
     RTEST_CHECK(ctrl.state().keyMod.voicePitchMul[0] < 0.98f);
     RTEST_CHECK(ctrl.state().keyMod.voicePitchMul[3] > 1.06f);
+    {
+        const float bkA = ctrl.leds().blackKeyLeds[1];
+        const float pbA = ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Env)];
+        ctrl.tick(0.090f, tel);
+        RTEST_CHECK(std::fabs(ctrl.leds().blackKeyLeds[1] - bkA) > 0.05f);
+        RTEST_CHECK(std::fabs(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Env)] -
+                              pbA) > 0.05f);
+    }
     ctrl.onBlackKeyEvent(ruido::BlackKeyId::Pit, false);
     verifyRestored();
 
@@ -2706,6 +2745,11 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
     ctrl.tick(0.016f, tel);
     RTEST_CHECK(ctrl.hud().activePunch == ruido::KeyPunchKind::PolySpread);
     RTEST_CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::Panning);
+    RTEST_CHECK(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Edit)] >
+                    ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Env)] + 0.70f &&
+                ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::GloRight)] >
+                    ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Lfo)] + 0.70f);
+    RTEST_CHECK(ctrl.leds().blackKeyLeds[0] > 0.80f && ctrl.leds().blackKeyLeds[3] < 0.10f);
     {
         char lm[24]{}, ls[16]{}, rt[32]{};
         bool sb = false;
@@ -2798,10 +2842,17 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         RTEST_CHECK(nearF(ctrl.leds().whiteKeyLeds[ruido::kMuteWhiteKeyBase + v], 0.80f));
 
         ctrl.onWhiteKeyPressure(v, 0.80f);
+        ctrl.tick(0.016f, tel);
         RTEST_CHECK(ctrl.hud().activePunch == ruido::KeyPunchKind::VoiceFormant);
         RTEST_CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::VoiceFilter);
         RTEST_CHECK(ctrl.hud().focusedVoice == v);
         RTEST_CHECK(nearF(ctrl.state().voicePressure[v], 0.80f));
+        RTEST_CHECK(nearF(ctrl.leds().whiteKeyLeds[v], 1.0f));
+        RTEST_CHECK(nearF(ctrl.leds().whiteKeyLeds[ruido::kMuteWhiteKeyBase], 0.80f));
+        RTEST_CHECK(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Fx)] > 0.85f);
+        RTEST_CHECK(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Edit)] > 0.55f);
+        RTEST_CHECK(ctrl.leds().blackKeyLeds[6] > ctrl.leds().blackKeyLeds[0] + 0.35f &&
+                    ctrl.leds().blackKeyLeds[0] < 0.15f);
         ctrl.onWhiteKeyGate(v, false);
 
         // OCTAVE v (Keys 4..7): continuous +0.0 -> +2.0 Oct siren climb (+1 Oct at 0.50, +2 at 1)
@@ -2813,16 +2864,39 @@ template <typename CheckFn> inline void runKeyboardModelAndLiveMixerTests(CheckF
         ctrl.tick(0.016f, tel);
         RTEST_CHECK(nearF(ctrl.state().keyMod.voicePitchMul[v], 4.0f, 1.0e-3f));
         RTEST_CHECK(ctrl.state().voicePressure[v] > 0.65f);
+        RTEST_CHECK(nearF(ctrl.leds().whiteKeyLeds[4u + v], 1.0f));
+        RTEST_CHECK(nearF(ctrl.leds().whiteKeyLeds[ruido::kMuteWhiteKeyBase], 0.80f));
         RTEST_CHECK(
             nearF(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::OctPlus)], 1.0f));
+        {
+            float bkMin = ctrl.leds().blackKeyLeds[0], bkMax = bkMin;
+            float fxMin = ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Fx)];
+            float fxMax = fxMin;
+            for (int step = 0; step < 6; ++step) {
+                ctrl.tick(0.020f, tel);
+                bkMin = std::min(bkMin, ctrl.leds().blackKeyLeds[0]);
+                bkMax = std::max(bkMax, ctrl.leds().blackKeyLeds[0]);
+                const float fxV = ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Fx)];
+                fxMin = std::min(fxMin, fxV);
+                fxMax = std::max(fxMax, fxV);
+            }
+            RTEST_CHECK((bkMax - bkMin) > 0.35f && (fxMax - fxMin) > 0.35f);
+        }
         ctrl.onWhiteKeyGate(static_cast<uint8_t>(4u + v), false);
         ctrl.tick(0.016f, tel);
 
         // DUTY v (Keys 8..11): continuous Schmitt PWM duty narrow morph + PulseWidth visualizer
         ctrl.onWhiteKeyPressure(static_cast<uint8_t>(8u + v), 1.0f);
+        ctrl.tick(0.016f, tel);
         RTEST_CHECK(ctrl.hud().activePunch == ruido::KeyPunchKind::VoiceDuty);
         RTEST_CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::PulseWidth);
         RTEST_CHECK(std::fabs(ctrl.state().keyMod.voicePwDelta[v]) > 0.35f);
+        RTEST_CHECK(nearF(ctrl.leds().whiteKeyLeds[8u + v], 1.0f));
+        RTEST_CHECK(nearF(ctrl.leds().whiteKeyLeds[ruido::kMuteWhiteKeyBase], 0.80f));
+        RTEST_CHECK(ctrl.leds().whiteKeyLeds[5] > ctrl.leds().whiteKeyLeds[0] + 0.70f);
+        RTEST_CHECK(ctrl.leds().blackKeyLeds[3] > ctrl.leds().blackKeyLeds[0] + 0.70f);
+        RTEST_CHECK(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Env)] >
+                    ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Fx)] + 0.60f);
         ctrl.onWhiteKeyGate(static_cast<uint8_t>(8u + v), false);
         ctrl.tick(0.016f, tel);
 

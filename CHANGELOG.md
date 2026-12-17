@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.4 (`FM-1_312`) — 2026-12-16
+
+Restores full 42-LED keybed and panel feedback on `1/3 LIVE MIXER`.
+
+- **Restored `LIVE MIXER` 42-LED feedback:** All 8 top black keys (`OP1` Drive plasma surge + VU + red `REC`, `OP2` 2 Hz Sub Octave gravity throb, `OP3` Ratio Lock beating-to-lock columns fixing Bank A visibility, `OP4`/`OP5` 3-row L↔R filter curtains, `OP6`/`GLO` 3-row mono collapse / stereo wing flare, `PIT` counter-flowing chorus waves) and all 3 bottom white-key banks (`FILTER 1-4` resonant sweep, `OCTAVE 5-8` harmonic siren comet + beam, `DUTY 9-12` narrowing pulse-width window) now animate across keys, black row, and panel buttons with LIFO chord selection and `100%` held-key pinning while preserving authoritative `MUTE 1-4`, `LATCH`, and `SHIFT` console LEDs.
+
+User Guide: https://noisexrecords.com/ruido
+
+Questions, ideas, or feedback? Feel free to reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
+
 ## v0.9.3 (`FM-1_312`) — 2026-12-16
 
 Fixes a spurious die-spin animation on the `AUTO RUIDO PATCH` screen.
