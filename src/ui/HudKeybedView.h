@@ -30,8 +30,13 @@ inline constexpr float kKeybedBracketOverhangX = 3.2f;
 inline constexpr float kKeybedBracketTickTopY = 167.4f;
 inline constexpr float kKeybedBracketY = 170.0f;
 inline constexpr int kKeybedBracketLabelY = 175;
+inline constexpr int kHudTopSubtitleY = 35;
+inline constexpr uint8_t kHudTopSubtitleLum = 158u;
+inline constexpr int kKeybedFooterSingleY = 206;
 inline constexpr int kKeybedFooterLine1Y = 202;
 inline constexpr int kKeybedFooterLine2Y = 217;
+inline constexpr uint8_t kKeybedFooterLine1Lum = 148u;
+inline constexpr uint8_t kKeybedFooterLine2Lum = 122u;
 
 inline constexpr float whiteKeyDiagramCenterX(size_t whiteIdx) noexcept {
     return (whiteIdx < kMuteWhiteKeyBase)
@@ -80,8 +85,9 @@ class HudKeybedView {
     }
 
     bool isShiftActive(const HudState& hud) const noexcept {
-        if (hud.mode == HudMode::AutoPatch && hud.arpPageOpen &&
-            hud.shiftFocus == ShiftFocus::Undo) {
+        if ((hud.mode == HudMode::AutoPatch && hud.arpPageOpen &&
+             hud.shiftFocus == ShiftFocus::Undo) ||
+            (hud.mode == HudMode::KeyLoop && isRecLoopStayingOnShift(hud))) {
             return false;
         }
         return hud.opacity > 0.004f &&

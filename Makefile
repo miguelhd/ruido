@@ -57,6 +57,8 @@ UI_SRCS := \
 	src/core/SnapshotBank.cpp \
 	src/core/SnapshotMorph.cpp \
 	src/core/AutoPatch.cpp \
+	src/core/GestureLooper.cpp \
+	src/core/ControllerFlows.cpp \
 	src/core/ControllerPageNav.cpp \
 	src/core/ControllerEncoder.cpp \
 	src/core/RuidoController.cpp \
@@ -67,6 +69,7 @@ UI_SRCS := \
 	src/ui/HudGraphs.cpp \
 	src/ui/HudGlobalViews.cpp \
 	src/ui/HudKeybedView.cpp \
+	src/ui/HudKeyLoopView.cpp \
 	src/ui/HudMidiSeqView.cpp \
 	src/ui/HudSceneView.cpp \
 	src/ui/HudHeader.cpp \

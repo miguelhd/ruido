@@ -43,6 +43,21 @@ constexpr std::array<uint16_t, 64> makeSmokeLut() noexcept {
 
 inline constexpr std::array<uint16_t, 64> kSmokeLut = makeSmokeLut();
 
+constexpr std::array<uint16_t, 111> makeAuraXLut() noexcept {
+    std::array<uint16_t, 111> lut{};
+    for (size_t d = 0u; d <= 110u; ++d) {
+        const float df = static_cast<float>(d);
+        const float edgeRem = 110.0f - df;
+        const float u = (edgeRem < 24.0f) ? (edgeRem * (1.0f / 24.0f)) : 1.0f;
+        const float xEnv = (u > 0.0f) ? (u * u * (3.0f - 2.0f * u)) : 0.0f;
+        const float w = cxExp(-(df * df) * (1.0f / 4200.0f)) * xEnv;
+        lut[d] = static_cast<uint16_t>(256.0f * w + 0.5f);
+    }
+    return lut;
+}
+
+inline constexpr std::array<uint16_t, 111> kAuraXLut = makeAuraXLut();
+
 // 6 distinct oblique resting poses for the Platonic D20 (turns = deg / 360)
 inline constexpr std::array<DiePose, 6> kPoses{{
     {-14.0f / 360.0f, -21.0f / 360.0f, 0.0f / 360.0f},
@@ -162,7 +177,8 @@ inline int ceilPosInt(float v) noexcept {
     return (v > static_cast<float>(i)) ? (i + 1) : i;
 }
 
-inline void drawAmbientSmokeAura(const MonoStripCanvas& canvas, float pulse01) noexcept {
+inline void drawAmbientSmokeAura(const MonoStripCanvas& canvas, float pulse01,
+                                 void (*coProcYield)() noexcept = nullptr) noexcept {
     const float masterScale = static_cast<float>(canvas.masterAlpha8) * (1.0f / 255.0f);
     const float peakAlpha = (24.0f + 6.0f * pulse01) * masterScale;
     if (peakAlpha < 0.4f) {
@@ -178,19 +194,28 @@ inline void drawAmbientSmokeAura(const MonoStripCanvas& canvas, float pulse01) n
         if (yEnv <= 0.01f) {
             continue;
         }
-        const float rowBase = peakAlpha * yEnv;
-        const float dy2 = dy * dy;
+        const float rowWeight = peakAlpha * yEnv * fastExpNeg((dy * dy) * (1.0f / 4200.0f));
+        const uint32_t rowBaseQ8 = static_cast<uint32_t>(rowWeight * 256.0f + 0.5f);
+        if (rowBaseQ8 < 128u) {
+            continue;
+        }
         uint8_t* row = canvas.lum + static_cast<size_t>(py - canvas.y0) * kDisplayWidth;
-        for (int px = 10; px <= 230; ++px) {
-            const float pxF = static_cast<float>(px);
-            const float xEnv = smoothstep01((pxF - 10.0f) * (1.0f / 24.0f)) *
-                               smoothstep01((230.0f - pxF) * (1.0f / 24.0f));
-            const float dx = pxF - kCenterX;
-            const float w = fastExpNeg((dx * dx + dy2) * (1.0f / 4200.0f)) * xEnv;
-            const int a = static_cast<int>(rowBase * w + 0.5f);
-            if (a > 0) {
-                row[px] = blendLum8(row[px], 240u, static_cast<uint8_t>((a > 220) ? 220 : a));
+        const uint32_t aCenter = (rowBaseQ8 * kAuraXLut[0] + 32768u) >> 16u;
+        if (aCenter > 0u) {
+            row[120] =
+                blendLum8(row[120], 240u, static_cast<uint8_t>((aCenter > 220u) ? 220u : aCenter));
+        }
+        for (size_t d = 1u; d <= 110u; ++d) {
+            const uint32_t a = (rowBaseQ8 * kAuraXLut[d] + 32768u) >> 16u;
+            if (a == 0u) {
+                break;
             }
+            const auto a8 = static_cast<uint8_t>((a > 220u) ? 220u : a);
+            row[120u - d] = blendLum8(row[120u - d], 240u, a8);
+            row[120u + d] = blendLum8(row[120u + d], 240u, a8);
+        }
+        if (coProcYield != nullptr && ((py - pyS) & 1) == 1) {
+            coProcYield();
         }
     }
 }

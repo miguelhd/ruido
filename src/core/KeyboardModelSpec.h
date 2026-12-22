@@ -135,9 +135,43 @@ inline float computeLatchKeyLed(const HudState& hud) noexcept {
     return 0.08f + 0.92f * (p * p);
 }
 
+constexpr bool isKeyLoopLedAuthoritative(const HudState& hud) noexcept {
+    return hud.recPageOpen || (hud.keyLoopState != KeyLoopState::Empty);
+}
+
+constexpr float computeKeyLoopRecLed(bool masterRun, const HudState& hud,
+                                     float savePulse01) noexcept {
+    const float pulse01 = static_cast<float>(hud.keyLoopPulseQ8) * (1.0f / 255.0f);
+    if (hud.shiftHeld && !hud.saveArmed && hud.keyLoopState != KeyLoopState::Empty) {
+        return clampf(0.65f + 0.35f * pulse01, 0.0f, 1.0f);
+    }
+    switch (hud.keyLoopState) {
+    case KeyLoopState::Recording:
+    case KeyLoopState::Overdub:
+        return 1.0f;
+    case KeyLoopState::Playing: {
+        if (!masterRun) {
+            return hud.recPageOpen ? 0.35f : 0.15f;
+        }
+        const float slowBreath01 = static_cast<float>(hud.shiftBlinkQ8) * (1.0f / 255.0f);
+        const float lo = hud.recPageOpen ? 0.28f : 0.20f;
+        const float hi = hud.recPageOpen ? 0.94f : 0.84f;
+        return lo + (hi - lo) * slowBreath01;
+    }
+    case KeyLoopState::Paused:
+        return hud.recPageOpen ? 0.22f : 0.15f;
+    case KeyLoopState::Empty:
+        if (hud.recPageOpen) {
+            return masterRun ? clampf(0.25f + 0.75f * savePulse01, 0.25f, 1.0f) : 0.35f;
+        }
+        return 0.0f;
+    }
+    return 0.0f;
+}
+
 // Single source of truth for the 20+7 keybed LED grammar across physical PWM LEDs and SEL/SHIFT UI:
 //  - Functional States: `0%` unassigned/silent, `15%` assigned rest (`EMPTY` scene / `LATCH`),
-//    `40%` `STORED` scene, `50%` sub-audio `< 20 Hz`, `80%` `ACTIVE` scene & audible `MUTE`/`SOLO`,
+//    `25%` sub-audio `< 20 Hz`, `40%` `STORED` scene, `80%` `ACTIVE` scene & audible `MUTE`/`SOLO`,
 //    `100%` `SHIFT` beacon / squeezed pad, `2.5 Hz` blink when `LATCH` is active.
 //  - Pure-Blinking `SAVE`/`INIT`/`DELETE` Rule: When `saveArmed`, ONLY actionable `SCENE` keys
 //    blink and all other 23 keyboard keys rest at `0%`.
@@ -202,9 +236,11 @@ inline void computeKeyboardModelRestLeds(KeyboardModel model, const EngineContro
         outWhite[kSceneWhiteKeyBase + v] = kLedZone3Rest;
     }
 
-    // Highlight any expressive pads currently held or latched hands-free by LATCH (`MONO`) at 100%
-    const uint16_t litBlack = static_cast<uint16_t>(hud.latchedBlackMask | hud.heldBlackMask);
-    const uint16_t litWhite = static_cast<uint16_t>(hud.latchedWhiteMask | hud.heldWhiteMask);
+    // Highlight any expressive pads currently held, LATCH-held, or driven by REC KEY LOOP at 100%
+    const uint16_t litBlack =
+        static_cast<uint16_t>(hud.latchedBlackMask | hud.heldBlackMask | hud.loopBlackMask);
+    const uint16_t litWhite =
+        static_cast<uint16_t>(hud.latchedWhiteMask | hud.heldWhiteMask | hud.loopWhiteMask);
     for (size_t i = 0u; i < kNumTopMacroKeys; ++i) {
         if (((litBlack >> i) & 1u) != 0u) {
             outBlack[i] = 1.0f;
@@ -226,8 +262,9 @@ inline void computeKeyboardModelRestLeds(KeyboardModel model, const EngineContro
     }
 }
 
-inline float computeTapTempoBeatGlow(const EngineControlState& state, float rhythmPhase) noexcept {
-    if (!state.global.masterRun) {
+inline float computeTapTempoBeatGlow(const EngineControlState& state, float rhythmPhase,
+                                     bool midiClockSynced = false) noexcept {
+    if (!state.global.masterRun && !midiClockSynced) {
         return kLedAssignedRest;
     }
     const float effBpm = state.global.clockBpm * computeTempoMultiplier(state.keyMod.rhythmTempo);

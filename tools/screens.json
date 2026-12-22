@@ -305,8 +305,8 @@
       "steps": [
         { "op": "init_playing", "frames": 20 },
         { "op": "tap", "button": "Seq" },
-        { "op": "turn", "encoder": "Select", "ticks": 4 },
         { "op": "midi_clock", "bpm": 120.0, "ticks": 36 },
+        { "op": "turn", "encoder": "Select", "ticks": 16 },
         { "op": "step", "frames": 18 },
         { "op": "midi_msg", "status": 144, "data1": 48, "data2": 96 },
         { "op": "midi_msg", "status": 145, "data1": 55, "data2": 88 },

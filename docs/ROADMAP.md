@@ -58,9 +58,10 @@ Each milestone has a strict verification gate before advancing to the next phase
 
 ---
 
-## Milestone 6: `v1.0.0` — Performance Gesture Looper (`REC`), Polish & Sign-Off
-- [ ] **Performance Gesture Looper (`REC`):** Minimal, stateless `Core 0` gesture looper recording and looping live pressure gestures from the 20 left-bay performance pads (and optionally `MUTE 1–4`) across `LIVE MIXER`, `CIRCUIT LAB`, and `RHYTHM LAB`, with smooth loop-seam handling, clean `LATCH` / `SHIFT` / `PLAY-STOP` rules, and legible keybed LED playback feedback.
-- [ ] **`v1.0.0` Hardware Soak & Documentation Parity:** Long-run physical FM-1 stability check (NVS power-cycle persistence, USB-C DAW audio/MIDI, TRS MIDI, `Hold OCT-` rescue) and full User Guide (`noisexrecords.com/ruido`) + repository docs alignment.
+## Milestone 6: `v1.0.0` — Performance Gesture Looper (`REC`), External MIDI Pad Macros & Sign-Off
+- [x] **Performance Gesture Looper (`REC`):** Minimal, stateless `Core 0` key looper capturing and looping live pressure performance from the 20 left-bay performance pads across `LIVE MIXER`, `CIRCUIT LAB`, and `RHYTHM LAB`, with start/end windowing, groove quantization, speed/direction controls, clean `LATCH` / `SHIFT` / `PLAY-STOP` rules, and legible keybed LED playback feedback.
+- [ ] **External MIDI 3-Keyboard Macro Map (`PAD MACROS` + Polyphonic Aftertouch, `#2`):** Dedicated `MIDI` (`SEQ`) pad-control mode mapping all 3 keyboards (`LIVE MIXER`, `CIRCUIT LAB`, `RHYTHM LAB`), `MUTE 1–4`, and `SCENE 1–4` simultaneously across a fixed MIDI Note map driven continuously by Polyphonic Aftertouch (`0xA0`, with Channel Aftertouch / Note-On velocity fallback) for external grid controllers (e.g. Launchpad X/Pro, Push, LinnStrument), plus UI `-Oz` size optimization to stay comfortably within the `600 KB` `.fwsc` ceiling.
+- [ ] **`v1.0.0` Hardware Soak & Documentation Parity:** Long-run physical FM-1 stability check (NVS power-cycle persistence, USB-C DAW audio/MIDI, TRS MIDI, `Hold OCT-` rescue) and full User Guide (`noisexrecords.com/ruido`, including the complete 3-keyboard MIDI Note map) + repository docs alignment.
 
 ---
 

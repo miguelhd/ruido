@@ -109,7 +109,8 @@ enum class KnobBankMode : uint8_t {
     Lfo = 6,
     GlobalFilter = 7,
     None = 8,
-    MidiSeq = 9
+    MidiSeq = 9,
+    KeyLoop = 10
 };
 
 // Encoder sweep rate selected via OCT- (Fine) and OCT+ (Coarse: ~1.3 turns full sweep)
@@ -156,11 +157,8 @@ inline constexpr uint8_t kPhantomBlackKeyBase = 14u;
 inline constexpr uint8_t kPhantomWhiteKeyBase = 25u;
 inline constexpr uint8_t kNumPhantomChannels = 41u;
 
-inline constexpr std::array<ButtonId, 4> kPhantomPinButtons = {
+inline constexpr std::array<ButtonId, 1> kPhantomPinButtons = {
     ButtonId::Env,
-    ButtonId::Arp,
-    ButtonId::Seq,
-    ButtonId::Rec,
 };
 
 inline constexpr std::array<ButtonId, kNumPanelButtons> kPhantomButtonOrder = {
@@ -189,11 +187,50 @@ constexpr uint8_t phantomWhiteKeyChannel(size_t wIdx) noexcept {
 // Active SHIFT-layer encoder/key focus while 11th corner key (SHIFT) is held
 enum class ShiftFocus : uint8_t {
     Idle = 0,
-    Tempo = 1, // SHIFT + ALGORITHM (Master Tempo)
-    Scene = 2, // SHIFT + PRESETS (Scene Morph)
-    Model = 3, // SHIFT + SELECT or SHIFT + OP1..OP3 (Keyboard Model select)
-    Undo = 4,  // SHIFT + ARP (Automatic Ruido Patch Undo)
+    Tempo = 1,     // SHIFT + ALGORITHM (Master Tempo)
+    Scene = 2,     // SHIFT + PRESETS (Scene Morph)
+    Model = 3,     // SHIFT + SELECT or SHIFT + OP1..OP3 (Keyboard Model select)
+    Undo = 4,      // SHIFT + ARP (Automatic Ruido Patch Undo)
+    ClearLoop = 5, // SHIFT + REC (REC KEY LOOP Clear)
 };
+
+// Lifecycle states for the 20-pad `REC KEY LOOP` performance gesture looper
+enum class KeyLoopState : uint8_t {
+    Empty = 0,
+    Recording = 1,
+    Playing = 2,
+    Overdub = 3,
+    Paused = 4,
+};
+
+// Playback direction selected via `SELECT` encoder on `REC KEY LOOP`
+enum class KeyLoopDir : uint8_t {
+    Forward = 0,
+    Reverse = 1,
+    Bounce = 2,
+    Count = 3,
+};
+
+constexpr bool isKeyLoopLoaded(KeyLoopState st) noexcept {
+    return st == KeyLoopState::Playing || st == KeyLoopState::Overdub || st == KeyLoopState::Paused;
+}
+
+inline constexpr size_t kKeyLoopWaveBins = 40u;
+inline constexpr size_t kKeyLoopWavePackedBytes = kKeyLoopWaveBins / 2u;
+inline constexpr uint8_t kKeyLoopBeatQuarter = 252u;   // 1/4 BEAT
+inline constexpr uint8_t kKeyLoopBeatEighth = 253u;    // 1/8 BEAT
+inline constexpr uint8_t kKeyLoopBeatSixteenth = 254u; // 1/16 BEAT
+
+constexpr uint8_t
+unpackKeyLoopWaveNibble(const std::array<uint8_t, kKeyLoopWavePackedBytes>& packed,
+                        size_t binIdx) noexcept {
+    if (binIdx >= kKeyLoopWaveBins) {
+        return 0u;
+    }
+    const uint8_t byteVal = packed[binIdx >> 1u];
+    return ((binIdx & 1u) == 0u) ? static_cast<uint8_t>(byteVal & 0x0Fu)
+                                 : static_cast<uint8_t>((byteVal >> 4u) & 0x0Fu);
+}
 
 // Active function displayed in the top HUD header whenever any control or key is touched
 enum class HudMode : uint8_t {
@@ -224,7 +261,8 @@ enum class HudMode : uint8_t {
     ShiftMap = 24,      // Universal Full-Chassis SHIFT Map overlay while 11th key is held
     MidiSeq = 25,       // Latching SEQ MIDI note monitor & configuration page (ButtonId::Seq)
     AutoPatch = 26,     // Latching lightweight AUTO RUIDO PATCH screen (ButtonId::Arp)
-    Count = 27
+    KeyLoop = 27,       // Latching REC KEY LOOP 20-pad motion looper screen (ButtonId::Rec)
+    Count = 28
 };
 
 // Active momentary punch-in family displayed in the top header during HudMode::KeyboardPlay
@@ -360,6 +398,10 @@ enum class CapsuleToastKind : uint8_t {
     LatchOff = 2,
     Fine = 3,
     Coarse = 4,
+    PressPlay = 5,
+    LoopErased = 6,
+    LoopPaused = 7,
+    LoopPlaying = 8,
 };
 
 struct HudState {
@@ -370,10 +412,15 @@ struct HudState {
     float snapshotLoopPhase = 0.0f;   // [0.0f, 4.0f) continuous circular position across S1..S4..S1
     float opacity = 0.0f;             // [0.0f, 1.0f] smooth 150 ms S-curve alpha envelope
     float effectiveClockBpm = 120.0f; // Live master clock BPM (internal 120 or synced MIDI BPM)
+    uint32_t keyLoopCycleMs = 0u;     // Effective playback cycle / recording duration in ms
     uint16_t heldBlackMask = 0u;      // Bitmask of physically held raised keys (bits 0..10)
     uint16_t heldWhiteMask = 0u;      // Bitmask of physically held bottom keys (bits 0..15)
     uint16_t latchedBlackMask = 0u;   // Bitmask of raised keys latched by HOLD (bits 0..7)
     uint16_t latchedWhiteMask = 0u;   // Bitmask of bottom keys latched by HOLD (bits 0..11)
+    uint16_t loopWhiteMask = 0u;      // Bits 0..11 = bottom pressure pads driven by GestureLooper
+    uint16_t keyLoopTakeMs = 0u;      // Full recorded take length in ms (0..20000)
+    uint16_t keyLoopStartMs = 0u;     // [0..keyLoopTakeMs] KNOB 1 loop START time in ms
+    uint16_t keyLoopEndMs = 0u;       // [0..keyLoopTakeMs] KNOB 4 loop END time in ms
     std::array<uint8_t, kNumBlackKeys> blackPressureQ8{};
     std::array<uint8_t, kNumWhiteKeys> whitePressureQ8{};
     HudMode mode = HudMode::None;
@@ -411,16 +458,27 @@ struct HudState {
     SavePageMode savePageMode = SavePageMode::Store; // Active SAVE page (STORE / INIT / DELETE)
     bool snapshotDirty = false;                      // True when knobs diverged from recalled scene
     SnapshotToastKind snapshotToast = SnapshotToastKind::None; // Result toast after SAVE/INIT/DEL
-    bool snapshotGliding = false;  // True while actively gliding/morphing into a snapshot
-    bool freqPageOpen = false;     // Latching Frequency HUD toggle state (ButtonId::Home)
-    bool fxPageOpen = false;       // Latching MS-20 Filter page state (ButtonId::Fx)
-    bool panPageOpen = false;      // Latching EDIT Stereo Panning sub-page state (ButtonId::Edit)
-    bool lfoPageOpen = false;      // Latching LFO page state (ButtonId::Lfo)
-    bool editPageOpen = false;     // Latching EDIT Channel Mix sub-page state (ButtonId::Edit)
-    bool configPageOpen = false;   // Latching GLOBAL CONFIG menu (ButtonId::GloRight)
-    bool selPageOpen = false;      // Latching KEYBOARD MODEL status & guidance page (ButtonId::Sel)
-    bool seqPageOpen = false;      // Latching MIDI / SEQ monitor & settings page (ButtonId::Seq)
-    bool arpPageOpen = false;      // Latching lightweight AUTO RUIDO PATCH flow (ButtonId::Arp)
+    bool snapshotGliding = false; // True while actively gliding/morphing into a snapshot
+    bool freqPageOpen = false;    // Latching Frequency HUD toggle state (ButtonId::Home)
+    bool fxPageOpen = false;      // Latching MS-20 Filter page state (ButtonId::Fx)
+    bool panPageOpen = false;     // Latching EDIT Stereo Panning sub-page state (ButtonId::Edit)
+    bool lfoPageOpen = false;     // Latching LFO page state (ButtonId::Lfo)
+    bool editPageOpen = false;    // Latching EDIT Channel Mix sub-page state (ButtonId::Edit)
+    bool configPageOpen = false;  // Latching GLOBAL CONFIG menu (ButtonId::GloRight)
+    bool selPageOpen = false;     // Latching KEYBOARD MODEL status & guidance page (ButtonId::Sel)
+    bool seqPageOpen = false;     // Latching MIDI / SEQ monitor & settings page (ButtonId::Seq)
+    bool arpPageOpen = false;     // Latching lightweight AUTO RUIDO PATCH flow (ButtonId::Arp)
+    bool recPageOpen = false;     // Latching REC KEY LOOP 20-pad motion looper (ButtonId::Rec)
+    KeyLoopState keyLoopState = KeyLoopState::Empty;
+    KeyLoopDir keyLoopDir = KeyLoopDir::Forward;
+    bool keyLoopClockSynced = false; // True when loop is locked to beat/MIDI clock
+    uint8_t keyLoopPhaseQ8 = 0u;     // [0..255] normalized take playhead or recording progress
+    uint8_t keyLoopPulseQ8 = 0u;     // [0..255] brief REC LED seam/clear pulse
+    uint8_t keyLoopHalfBeats = 0u;   // Effective synced cycle in half-beats (or sub-beat code)
+    uint8_t keyLoopQuantPct = 0u; // [0..100] KNOB 3 non-destructive 1/16 quantize strength (0-100%)
+    uint8_t keyLoopSpeedU8 = 120u; // [0..240] KNOB 2 SPEED (120 = 1.0x, 60 = 0.5x, 180 = 2.0x)
+    uint8_t loopBlackMask = 0u;    // Bits 0..7 = top pressure pads driven by GestureLooper
+    std::array<uint8_t, kKeyLoopWavePackedBytes> keyLoopWavePacked{}; // 40 4-bit contour bars
     bool midiActivitySeen = false; // True once any TRS/USB MIDI byte arrives in this session
     uint8_t midiPulseQ8 = 0u;      // [0..255] brief SEQ LED pulse on incoming MIDI notes/clock
     std::array<int8_t, kNumOscillators> midiVoiceNote{-1, -1, -1, -1};
@@ -446,11 +504,35 @@ constexpr bool hasSnapshotResultToast(const HudState& hud) noexcept {
 
 constexpr bool hasNonHomePageOpen(const HudState& hud) noexcept {
     return hud.fxPageOpen || hud.panPageOpen || hud.lfoPageOpen || hud.editPageOpen ||
-           hud.configPageOpen || hud.selPageOpen || hud.seqPageOpen || hud.arpPageOpen;
+           hud.configPageOpen || hud.selPageOpen || hud.seqPageOpen || hud.arpPageOpen ||
+           hud.recPageOpen;
 }
 
 constexpr bool hasPinnedPageOpen(const HudState& hud) noexcept {
     return hud.freqPageOpen || hasNonHomePageOpen(hud);
+}
+
+constexpr bool isRecLoopStayingOnShift(const HudState& hud) noexcept {
+    if (!hud.recPageOpen) {
+        return false;
+    }
+    const bool otherShiftControlActive =
+        hud.shiftFocus == ShiftFocus::Tempo || hud.shiftFocus == ShiftFocus::Model ||
+        hud.shiftFocus == ShiftFocus::Scene || hud.activePunch == KeyPunchKind::SnapshotRecall ||
+        hud.activePunch == KeyPunchKind::SpotlightSolo;
+    return !otherShiftControlActive;
+}
+
+constexpr float keyLoopStartNorm01(const HudState& hud) noexcept {
+    return (hud.keyLoopTakeMs > 0u)
+               ? (static_cast<float>(hud.keyLoopStartMs) / static_cast<float>(hud.keyLoopTakeMs))
+               : 0.0f;
+}
+
+constexpr float keyLoopEndNorm01(const HudState& hud) noexcept {
+    return (hud.keyLoopTakeMs > 0u)
+               ? (static_cast<float>(hud.keyLoopEndMs) / static_cast<float>(hud.keyLoopTakeMs))
+               : 1.0f;
 }
 
 constexpr uint8_t effectiveFocusedColumnMask(const HudState& hud) noexcept {
@@ -464,7 +546,7 @@ constexpr bool isHudColumnFocused(const HudState& hud, size_t col) noexcept {
 }
 
 constexpr bool isMidiSeqActive(const HudState& hud) noexcept {
-    return hud.midiActivitySeen || (hud.config.midiNoteMode != MidiNoteMode::Off);
+    return hud.midiActivitySeen;
 }
 
 constexpr uint8_t resolveFilterViewVoice(const HudState& hud) noexcept {

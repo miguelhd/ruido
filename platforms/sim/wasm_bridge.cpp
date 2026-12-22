@@ -49,7 +49,9 @@ size_t strlen(const char* s) {
 // Unity-include the 100% platform-independent Ruido C++17 sources
 #include "core/AutoPatch.cpp"
 #include "core/ControllerEncoder.cpp"
+#include "core/ControllerFlows.cpp"
 #include "core/ControllerPageNav.cpp"
+#include "core/GestureLooper.cpp"
 #include "core/KeyboardCircuitLab.cpp"
 #include "core/KeyboardEngine.cpp"
 #include "core/KeyboardLiveMixer.cpp"
@@ -73,6 +75,7 @@ size_t strlen(const char* s) {
 #include "ui/HudGlobalViews.cpp"
 #include "ui/HudGraphs.cpp"
 #include "ui/HudHeader.cpp"
+#include "ui/HudKeyLoopView.cpp"
 #include "ui/HudKeybedView.cpp"
 #include "ui/HudMidiSeqView.cpp"
 #include "ui/HudSceneView.cpp"

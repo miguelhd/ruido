@@ -57,7 +57,7 @@ Reference faceplate photo: [`docs/assets/fm1-front-panel.png`](assets/fm1-front-
 ```
 
 ### 3.1 Top-Right Encoders (`KNOB 1-4`)
-At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed play, `KNOB 1-4` control **`Osc 1-4 Frequency`**. Opening `HOME (DUTY / DRIFT)`, `FX`, `EDIT`, `LFO`, or `SEQ` (when active) maps `KNOB 1-4` to that page's parameters while open.
+At idle, on `HOME (FREQUENCY)`, on `AUTO RUIDO PATCH` (closing `ARP` into live tweaking), and during keybed play, `KNOB 1-4` control **`Osc 1-4 Frequency`**. Opening `HOME (DUTY / DRIFT)`, `FX`, `EDIT`, `LFO`, `SEQ` (when active), or `REC` (when a loop is loaded) maps `KNOB 1-4` to that page's parameters while open; knob-less utility screens (`GLOBAL CONFIG`, `SEL`, `SAVE`, `WAITING FOR MIDI`, and empty/capturing `REC`) ignore `KNOB 1-4`.
 
 ### 3.2 Top-Left Controls & Rate Modifiers
 - **`MASTER` (Pot):** Hardware master output volume.
@@ -73,7 +73,8 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   - **`EDIT`:** Steps between `LEVEL` and `PAN`.
   - **`SEL`:** Steps across `1/3 LIVE MIXER`, `2/3 CIRCUIT LAB`, and `3/3 RHYTHM LAB`.
   - **`SAVE`:** Steps across `SAVE SCENE`, `DELETE SCENE`, and `INIT SCENE`.
-  - **`SEQ`:** Steps across MIDI note modes (`OFF`, `4-CH GATE`, `CHORD DRONE`, `CHORD GATE`, `POLY HOCKET`, `PING 1-4`).
+  - **`SEQ`:** Steps across MIDI note modes (`CHORD GATE` *(default)*, `CHORD DRONE`, `POLY HOCKET`, `PING 1-4`, `4-CH GATE`, `CLOCK ONLY`).
+  - **`REC`:** Steps active loop direction across `FORWARD`, `REVERSE`, and `BOUNCE`.
   - **`GLOBAL CONFIG`:** Moves the row highlight up and down.
 - **`PRESETS` (Encoder):** Continuous `360°` circular morph across `Scene 1-4` (`1 -> 2 -> 3 -> 4 -> 1`), lighting `Keys 9-12` with the live scene blend while turning. Empty slots are skipped, and manual knob edits crossfade onto the loop without jumps (`OCT-` for fine morphs, `OCT+` for whole-scene steps).
 - **`OCT-` / `OCT+` (Momentary Rate Modifiers):** Hold `OCT-` for `FINE` resolution or `OCT+` for `COARSE` range on any continuous encoder. Releasing the button returns to `STANDARD` rate.
@@ -94,7 +95,7 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   - **Cross-Modulation (`B` only):** `A1-A4 RATE` (`±6 oct`) and `A1-A4 DEPTH`.
   - **Shape (`0-100%`):** Continuous morph across `Sine -> Triangle -> Sawtooth -> Square -> Smooth Random`.
   - **Rate:** `0.01 Hz` to `2,000 Hz` on decade-aligned integer-milliHz detents across `FINE`, `STANDARD`, and `COARSE` gears so every LFO lands cleanly on exact integers and clean decimals.
-- **`SEQ` (`MIDI`):** Opens the **4-Track MIDI Note Monitor & Config** page (`LED` sleeps `0%` dark when standalone/unused, wakes to `15%` + activity glint on TRS/USB MIDI traffic or when a MIDI mode is armed, and lights `100%` while open; always tappable). When no MIDI signal is active and mode is `OFF`, displays a clean `WAITING FOR MIDI` empty state with tracks and bottom knobs hidden; receiving TRS/USB MIDI or selecting a mode reveals the beat-locked `OSC 1-4` note monitor (`Note On -> Note Off` phosphor bars, live note readouts, incoming `BPM EXT`) and 4 knobs (`KNOB 1 = TAIL` `15 ms - 1.5 s` / `OPEN`, `KNOB 2 = CH` `OMNI` / `1-16` / `1-4`, `KNOB 3 = CLOCK` `AUTO` / `OFF`, `KNOB 4 = RUN/STOP` `OFF` / `BEAT 1` / `SYNC`). External `24 PPQN` MIDI clock (`0xF8`) smoothly phase-locks `RHYTHM LAB` / `TAP` and releases back to internal tempo after `1.5 s` of silence; after `8 s` of total MIDI silence (with no held notes), the view returns to `NO SIGNAL`.
+- **`SEQ` (`MIDI`):** Opens the **4-Track MIDI Note Monitor & Config** page (`LED` sleeps `0%` dark when standalone/unplugged, wakes to `15%` + activity glint on TRS/USB MIDI traffic, and lights `100%` while open; always tappable). When no MIDI signal is present, displays a clean `WAITING FOR MIDI` empty state with tracks and bottom knobs hidden; receiving TRS/USB MIDI reveals the beat-locked `OSC 1-4` note monitor (`Note On -> Note Off` phosphor bars, live note readouts, incoming `BPM EXT`, defaulting to `CHORD GATE` / `OMNI` / `CLOCK AUTO`) and 4 knobs (`KNOB 1 = TAIL` `15 ms - 1.5 s` / `OPEN`, `KNOB 2 = CH` `OMNI` / `1-16` / `1-4` / `--`, `KNOB 3 = CLOCK` `AUTO` / `OFF`, `KNOB 4 = RUN/STOP` `OFF` / `BEAT 1` / `SYNC`). Selecting `CLOCK ONLY` ignores incoming MIDI notes while keeping MIDI clock and `RUN/STOP` active. External `24 PPQN` MIDI clock (`0xF8`) smoothly phase-locks `RHYTHM LAB` / `TAP` and releases back to internal tempo after `1.5 s` of silence; after `8 s` of total MIDI silence (with no held notes), the view returns to `NO SIGNAL`.
 - **`GLO`:** Opens and closes **`GLOBAL CONFIG`** (9 rows):
   1. **`Output Routing`:** `STEREO` / `MONO`.
   2. **`Key Sensitivity`:** `VERY HIGH` / `HIGH` / `MEDIUM` *(default)* / `LOW` / `VERY LOW`. Pressing any of the 20 pressure keys while this row is selected shows a live pressure meter on the row.
@@ -105,8 +106,9 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
   7. **`MIDI Channel In`:** `OMNI` *(default)* / `CH 1-16`.
   8. **`Factory Reset`:** Six-detent confirmation on `ALGORITHM` (`CCW` cancels) for **`Factory Presets`** (restores default sound, all 4 scenes, and config) or **`Clean Init`** (loads an unmodulated startup sound, clears scenes to `EMPTY`, and keeps config).
   9. **`About`:** Displays version, instrument summary, author, license, user guide URL (`noisexrecords.com/ruido`), and repository URL.
-- **`ARP` (`AUTO RUIDO PATCH`):** First press opens the lightweight **`AUTO RUIDO PATCH`** die screen at `ORIGINAL` (`100%` LED while open, `15%` at rest) without changing the active sound; each press while open generates a new random 4-oscillator patch (`#1`, `#2`, ...). Press **`SHIFT + ARP`** while inside this screen to step backward through up to `12` previous rolls back to `ORIGINAL`; pressing **`HOME`**, any other page button, `SAVE`, or turning any synthesis knob keeps the sound, closes the screen, and clears undo history.
-- **`ENV`, `REC`:** Unassigned (`0%` LED at rest). A press nudges the scope horizontally and flashes the button LED with no change to audio or open pages.
+- **`ARP` (`AUTO RUIDO PATCH`):** First press opens the lightweight **`AUTO RUIDO PATCH`** die screen (`100%` LED while open, `15%` at rest) without changing the active sound; each press while open generates a new random 4-oscillator patch (`#1`, `#2`, ...). Turning **`KNOB 1-4`** or **`ALGORITHM`**, or pressing **`HOME`** or another page button, closes the screen while keeping your roll undo history intact (and checkpoints the untouched roll right before a manual tweak so the first undo restores the clean roll). Press **`SHIFT + ARP`** from anywhere while undo history exists to re-open **`AUTO RUIDO PATCH`** and step backward through up to `12` previous rolls back to `ORIGINAL`; loading a saved Scene, saving, or clearing/resetting the patch clears undo history.
+- **`REC` (`REC KEY LOOP`):** Captures and loops live pressure performance across the 20 left-bay analog pressure pads (`up to 20 s` at `50 Hz`, `0%` Red LED when empty and closed, slow armed pulse when ready, solid Red while capturing, steady Red + seam/tempo pulse while playing, dim Red when paused). Tapping `REC` opens `REC KEY LOOP` (starting capture automatically on your first pressure-key touch), tapping `REC` while capturing closes and plays the loop (`KNOB 1 = START`, `KNOB 2 = END`, `KNOB 3 = QUANTIZE` across `OFF` / `1/32`..`1 BAR`, `KNOB 4 = SPEED` `0.25X..4.0X`, `SELECT = FORWARD / REVERSE / BOUNCE`), and tapping `REC` while playing enters `REDO KEY LOOP` (`PRESS KEYS TO UPDATE LOOP`; tap `REC` again to return to play).
+- **`ENV`:** Unassigned (`0%` LED at rest). A press nudges the scope horizontally and flashes the button LED with no change to audio or open pages.
 
 ---
 
@@ -116,12 +118,13 @@ At idle, on `HOME (FREQUENCY)`, on `SEL`, on `GLOBAL CONFIG`, and during keybed 
 1. **Left `20` Analog Pressure Keys (`OP1-GLO` + `Keys 1-12`):** Respond continuously to finger force across the 3 keyboard layouts (`LIVE MIXER`, `CIRCUIT LAB`, `RHYTHM LAB`) and return to the resting patch on release.
 2. **Right `7` Utility Switches:**
    - **`MONO` (`LATCH`):** Holds or releases pressed left-bay pressure pads hands-free (blinks while active; clears on keyboard change).
-   - **`POLY` (`TAP`):** Active in `RHYTHM LAB` for beat pulse indication, tap tempo (`20-3,000 BPM`), and Beat-1 phase alignment.
+   - **`POLY` (`TAP`):** Active in `RHYTHM LAB` for beat pulse indication, tap tempo (`20-3,000 BPM`), and Beat-1 phase alignment, and blinks to external MIDI Clock across all 3 keyboard layouts whenever synced.
    - **`Keys 13-16` (`MUTE 1-4`):** Momentary or latching voice mutes (`LED` indicates steady voice state: `80%` audible, `50%` sub-audio, `0%` silent or muted).
    - **Top-Right Corner Key (`SHIFT`):** Lit at `100%` at all times. Holding `SHIFT` displays the full-chassis `SHIFT` map and enables:
      - `SHIFT + ALGORITHM`: Master Tempo (`20-3,000 BPM`)
      - `SHIFT + SELECT` or `SHIFT + OP1-OP3`: Switch keyboard layout (`1-3`)
-     - `SHIFT + ARP` *(inside `AUTO RUIDO PATCH` only)*: Step backward through generated patches (`UNDO`, up to `12` steps)
+     - `SHIFT + ARP`: Step backward through generated `AUTO RUIDO PATCH` rolls (`UNDO`, up to `12` steps, re-opening `AUTO RUIDO PATCH` if closed)
+     - `SHIFT + REC`: Tap to pause or resume an active key loop; hold for `1.0 s` to erase the loop
      - `SHIFT + Keys 9-12`: Recall or pressure-morph `Scene 1-4` (holding multiple scene keys blends them by finger pressure)
      - `SHIFT + Keys 13-16`: Momentary or latching `SOLO 1-4`
 

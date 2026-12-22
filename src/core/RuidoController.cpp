@@ -19,6 +19,7 @@ void RuidoController::reset() noexcept {
     leds_ = {};
     keyboard_.reset();
     keyboard_.syncConfig(hud_.config);
+    looper_.reset();
     snapshots_.reset();
     applyPatchFrame(decodePatchSnapshot(snapshots_.slotBinary(0u)), state_);
     snapshots_.syncHud(hud_);
@@ -33,7 +34,7 @@ void RuidoController::reset() noexcept {
     ledSmooth_.reset(state_);
     knobTurnedDuringRateHold_ = false;
     dismissedByHome_ = false;
-    editRememberPan_ = false;
+    arpRollPristine_ = false;
     settingsDirty_ = false;
     livePatchDirty_ = false;
     saveSwallowedWhiteMask_ = 0u;
@@ -42,6 +43,7 @@ void RuidoController::reset() noexcept {
     latchedHudMode_ = HudMode::None;
     latchedButton_ = ButtonId::Count;
     capsuleTimerTenthsMs_ = 0u;
+    shiftRecHoldTenthsMs_ = 0u;
     midiSilenceSec_ = 0.0f;
     selectTickAccum_ = targetTickAccum_ = lfoRateTickAccum_ = configTickAccum_ = 0;
     freqTickAccum_.fill(0);
@@ -58,9 +60,16 @@ void RuidoController::reset() noexcept {
 }
 
 void RuidoController::publishState() noexcept {
-    midiNotes_.apply(state_);
-    midiNotes_.fillHudNotes(state_, hud_.midiVoiceNote, hud_.midiVoiceVel7, hud_.midiVoiceHeldMask,
-                            hud_.midiVoiceStrikeSeq);
+    if (hud_.midiActivitySeen) {
+        midiNotes_.apply(state_);
+        midiNotes_.fillHudNotes(state_, hud_.midiVoiceNote, hud_.midiVoiceVel7,
+                                hud_.midiVoiceHeldMask, hud_.midiVoiceStrikeSeq);
+    } else {
+        state_.midi = {};
+        hud_.midiVoiceNote.fill(-1);
+        hud_.midiVoiceVel7.fill(0u);
+        hud_.midiVoiceHeldMask = 0u;
+    }
     stateDirty_ = true;
     if (controlBus_ != nullptr) {
         controlBus_->publish(state_);
@@ -75,6 +84,7 @@ bool RuidoController::syncClockState() noexcept {
     const uint16_t nextTickSeq = midiClock_.clockTickSeq();
     hud_.effectiveClockBpm = nextBpm;
     hud_.midiClockSynced = nextSync;
+    keyboard_.setMidiClockSynced(nextSync);
     if (absf(state_.global.clockBpm - nextBpm) > 1.0e-4f ||
         state_.global.clockResetSeq != nextSeq || state_.global.midiClockTickSeq != nextTickSeq) {
         state_.global.clockBpm = nextBpm;
@@ -87,95 +97,6 @@ bool RuidoController::syncClockState() noexcept {
 }
 
 constexpr float kShiftModelPulseHz = 0.50f;
-constexpr uint16_t kCapsuleFadeTenthsMs = 1500u;  // 150.0 ms fade-in / fade-out
-constexpr uint16_t kCapsuleHoldTenthsMs = 10000u; // 1000.0 ms (1.0 s) hold
-constexpr uint16_t kCapsuleTotalTenthsMs =
-    static_cast<uint16_t>(kCapsuleFadeTenthsMs + kCapsuleHoldTenthsMs + kCapsuleFadeTenthsMs);
-
-uint8_t computeCapsuleAlphaQ8(uint16_t timerTenthsMs) noexcept {
-    if (timerTenthsMs == 0u) {
-        return 0u;
-    }
-    constexpr uint16_t kHoldStartTenthsMs =
-        static_cast<uint16_t>(kCapsuleFadeTenthsMs + kCapsuleHoldTenthsMs);
-    if (timerTenthsMs > kHoldStartTenthsMs) {
-        const uint16_t elapsed = static_cast<uint16_t>(kCapsuleTotalTenthsMs - timerTenthsMs);
-        const float t =
-            static_cast<float>(elapsed) * (1.0f / static_cast<float>(kCapsuleFadeTenthsMs));
-        const uint8_t a8 = static_cast<uint8_t>(smoothstep01(t) * 255.0f + 0.5f);
-        return (a8 > 0u) ? a8 : 1u;
-    }
-    if (timerTenthsMs >= kCapsuleFadeTenthsMs) {
-        return 255u;
-    }
-    const float t =
-        static_cast<float>(timerTenthsMs) * (1.0f / static_cast<float>(kCapsuleFadeTenthsMs));
-    return static_cast<uint8_t>(smoothstep01(t) * 255.0f + 0.5f);
-}
-
-void RuidoController::triggerCapsuleToast(CapsuleToastKind kind) noexcept {
-    if (kind == CapsuleToastKind::None) {
-        capsuleTimerTenthsMs_ = 0u;
-        hud_.capsuleToast = CapsuleToastKind::None;
-        hud_.capsuleAlphaQ8 = 0u;
-        return;
-    }
-    constexpr uint16_t kHoldStartTenthsMs =
-        static_cast<uint16_t>(kCapsuleFadeTenthsMs + kCapsuleHoldTenthsMs);
-    hud_.capsuleToast = kind;
-    if (capsuleTimerTenthsMs_ == 0u) {
-        capsuleTimerTenthsMs_ = kCapsuleTotalTenthsMs;
-    } else if (capsuleTimerTenthsMs_ < kCapsuleFadeTenthsMs) {
-        capsuleTimerTenthsMs_ =
-            static_cast<uint16_t>(kCapsuleTotalTenthsMs - capsuleTimerTenthsMs_);
-    } else if (capsuleTimerTenthsMs_ <= kHoldStartTenthsMs) {
-        capsuleTimerTenthsMs_ = kHoldStartTenthsMs;
-    }
-    hud_.capsuleAlphaQ8 = computeCapsuleAlphaQ8(capsuleTimerTenthsMs_);
-}
-
-void RuidoController::stepCapsuleToast(float dtSec) noexcept {
-    if (capsuleTimerTenthsMs_ == 0u) {
-        hud_.capsuleToast = CapsuleToastKind::None;
-        hud_.capsuleAlphaQ8 = 0u;
-        return;
-    }
-    const bool isRateCapsule = (hud_.capsuleToast == CapsuleToastKind::Fine ||
-                                hud_.capsuleToast == CapsuleToastKind::Coarse);
-    if (isRateCapsule && !hud_.rateHoldActive) {
-        capsuleTimerTenthsMs_ = 0u;
-        hud_.capsuleToast = CapsuleToastKind::None;
-        hud_.capsuleAlphaQ8 = 0u;
-        return;
-    }
-    constexpr uint16_t kHoldStartTenthsMs =
-        static_cast<uint16_t>(kCapsuleFadeTenthsMs + kCapsuleHoldTenthsMs);
-    const uint32_t stepTenths = static_cast<uint32_t>(dtSec * 10000.0f + 0.5f);
-    if (isRateCapsule && hud_.rateHoldActive) {
-        if (capsuleTimerTenthsMs_ > kHoldStartTenthsMs) {
-            const uint32_t remFade = capsuleTimerTenthsMs_ - kHoldStartTenthsMs;
-            capsuleTimerTenthsMs_ = (stepTenths >= remFade)
-                                        ? kHoldStartTenthsMs
-                                        : static_cast<uint16_t>(capsuleTimerTenthsMs_ - stepTenths);
-        } else {
-            capsuleTimerTenthsMs_ = kHoldStartTenthsMs;
-        }
-        hud_.capsuleAlphaQ8 = computeCapsuleAlphaQ8(capsuleTimerTenthsMs_);
-        return;
-    }
-    if (stepTenths >= capsuleTimerTenthsMs_) {
-        capsuleTimerTenthsMs_ = 0u;
-        hud_.capsuleToast = CapsuleToastKind::None;
-        hud_.capsuleAlphaQ8 = 0u;
-        return;
-    }
-    capsuleTimerTenthsMs_ = static_cast<uint16_t>(capsuleTimerTenthsMs_ - stepTenths);
-    hud_.capsuleAlphaQ8 = computeCapsuleAlphaQ8(capsuleTimerTenthsMs_);
-    if (hud_.capsuleAlphaQ8 == 0u && capsuleTimerTenthsMs_ < kCapsuleFadeTenthsMs) {
-        capsuleTimerTenthsMs_ = 0u;
-        hud_.capsuleToast = CapsuleToastKind::None;
-    }
-}
 
 void RuidoController::snapShiftBlinkToPeak() noexcept {
     const float basePh = wrapLfoPhase01(ledSmooth_.animPhase * kShiftModelPulseHz);
@@ -192,6 +113,7 @@ void RuidoController::applyKeyboardModel(KeyboardModel nextModel) noexcept {
     const KeyboardModel prevModel = keyboard_.model();
     keyboard_.setModel(nextModel);
     if (keyboard_.model() != prevModel) {
+        looper_.onKeyboardModelChanged();
         settingsDirty_ = true;
     }
     snapshots_.cancelMomentaryIfActive(state_);
@@ -224,6 +146,7 @@ void RuidoController::applyKeyboardPerformanceChange() noexcept {
         const KeyboardModel prevModel = keyboard_.model();
         keyboard_.setModel(static_cast<KeyboardModel>(shiftModel));
         if (keyboard_.model() != prevModel) {
+            looper_.onKeyboardModelChanged();
             settingsDirty_ = true;
         }
         snapShiftBlinkToPeak();
@@ -248,8 +171,16 @@ void RuidoController::applyKeyboardPerformanceChange() noexcept {
         }
     }
     if (sHeld[0] || sHeld[1] || sHeld[2] || sHeld[3]) {
-        if (hud_.arpPageOpen) {
-            exitAutoPatchFlow();
+        bool occupiedRecall = false;
+        for (size_t s = 0u; s < kNumSnapshots; ++s) {
+            if (sHeld[s] && snapshots_.isSlotOccupied(static_cast<uint8_t>(s))) {
+                occupiedRecall = true;
+            }
+        }
+        if (occupiedRecall) {
+            clearAutoPatchHistory();
+        } else if (hud_.arpPageOpen) {
+            closeAutoPatchPage();
         }
         hud_.snapshotToast = SnapshotToastKind::None;
         hud_.shiftFocus = ShiftFocus::Scene;
@@ -267,11 +198,22 @@ void RuidoController::applyKeyboardPerformanceChange() noexcept {
                                                          : CapsuleToastKind::LatchOff);
     }
 
+    checkKeyLoopTouchStart();
+    const uint16_t prevModBlack = static_cast<uint16_t>(hud_.heldBlackMask & 0x00FFu);
+    const uint16_t prevModWhite = static_cast<uint16_t>(hud_.heldWhiteMask & 0x0FFFu);
     keyboard_.evaluate(state_, hud_);
     const bool keepHoldInPerfMask =
         hud_.selPageOpen ||
         (hud_.configPageOpen && hud_.configSubView == ConfigSubView::List &&
          hud_.configCursor == static_cast<uint8_t>(ConfigItemId::PressureTouch));
+    const uint16_t newModBlack = static_cast<uint16_t>((hud_.heldBlackMask & 0x00FFu) &
+                                                       static_cast<uint16_t>(~prevModBlack));
+    const uint16_t newModWhite = static_cast<uint16_t>((hud_.heldWhiteMask & 0x0FFFu) &
+                                                       static_cast<uint16_t>(~prevModWhite));
+    if (!state_.global.masterRun && !keyboard_.isShiftHeld() && !keepHoldInPerfMask &&
+        !hud_.saveArmed && (newModBlack != 0u || newModWhite != 0u)) {
+        triggerCapsuleToast(CapsuleToastKind::PressPlay);
+    }
     const uint16_t hudBlackMask =
         keepHoldInPerfMask ? hud_.heldBlackMask
                            : static_cast<uint16_t>(hud_.heldBlackMask &
@@ -400,12 +342,14 @@ bool RuidoController::tryInterceptSnapSaveKey(uint8_t whiteKeyIndex, bool active
         }
     } else if (pageMode == SavePageMode::Init) {
         snapshots_.initSlot(slot, state_);
+        clearAutoPatchHistory();
         hud_.snapshotToast = SnapshotToastKind::Initialized;
         savedSlotMask_ |= sBit;
         settingsDirty_ = true;
         livePatchDirty_ = true;
     } else {
         snapshots_.saveSlot(slot, state_);
+        clearAutoPatchHistory();
         hud_.snapshotToast = SnapshotToastKind::Saved;
         savedSlotMask_ |= sBit;
         settingsDirty_ = true;
@@ -494,6 +438,10 @@ void RuidoController::onMidiRealtime(uint8_t statusByte, float msgTimestampSec) 
         return;
     }
     (void)midiClock_.onMidiRealtime(statusByte, hud_.config.clockSync, msgTimestampSec);
+    if (statusByte == 0xFAu && hud_.config.midiTransport != MidiTransportMode::Off &&
+        looper_.isClockSynced()) {
+        looper_.realignPhase();
+    }
     if (statusByte == 0xFAu || (statusByte == 0xF8u && midiClock_.clockPhase01() < 0.005f)) {
         hud_.midiPulseQ8 = 255u;
     }
@@ -552,9 +500,37 @@ void RuidoController::tick(float dtSec, const EngineTelemetry& telemetry,
             clampf(dt * (1.0f / kArpPulseDecaySec), 0.0f, 1.0f) * 255.0f + 0.99f);
         hud_.arpPulseQ8 =
             (hud_.arpPulseQ8 > aDec) ? static_cast<uint8_t>(hud_.arpPulseQ8 - aDec) : 0u;
+        hud_.keyLoopPulseQ8 =
+            (hud_.keyLoopPulseQ8 > aDec) ? static_cast<uint8_t>(hud_.keyLoopPulseQ8 - aDec) : 0u;
     }
     (void)midiClock_.step(dt, hud_.config.clockSync);
-    if (syncClockState()) {
+    bool stateNeedPublish = syncClockState();
+    stepShiftRecHold(dt);
+    checkKeyLoopTouchStart();
+    {
+        std::array<uint8_t, GestureLooper::kNumPads> rawPads{};
+        uint32_t heldMask20 = 0u;
+        keyboard_.exportPhysicalPadPressuresQ8(rawPads, heldMask20);
+        bool autoClosed = false;
+        bool wrapPulse = false;
+        const bool loopOverlayChanged =
+            looper_.step(dt, state_.global.masterRun, hud_.effectiveClockBpm, rawPads, heldMask20,
+                         autoClosed, wrapPulse);
+        if (wrapPulse || autoClosed) {
+            hud_.keyLoopPulseQ8 = 255u;
+        }
+        looper_.syncHud(hud_);
+        if (autoClosed && hud_.recPageOpen) {
+            hud_.knobBank = baseKnobBank();
+        }
+        if (loopOverlayChanged) {
+            keyboard_.setLoopPadOverlay(looper_.blackOverlayQ16(), looper_.whiteOverlayQ16(),
+                                        looper_.blackOverlayMask(), looper_.whiteOverlayMask());
+            keyboard_.evaluate(state_, hud_);
+            stateNeedPublish = true;
+        }
+    }
+    if (stateNeedPublish) {
         publishState();
     }
     if (hud_.midiActivitySeen) {
@@ -564,6 +540,8 @@ void RuidoController::tick(float dtSec, const EngineTelemetry& telemetry,
             if (midiSilenceSec_ >= kMidiSilenceTimeoutSec) {
                 hud_.midiActivitySeen = false;
                 midiSilenceSec_ = 0.0f;
+                midiNotes_.clearSession();
+                publishState();
             }
         } else {
             midiSilenceSec_ = 0.0f;

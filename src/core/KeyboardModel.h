@@ -167,8 +167,13 @@ inline void applyAuthoritativeConsoleLeds(const EngineControlState& state, const
     for (size_t v = 0u; v < kNumOscillators; ++v) {
         outLeds.whiteKeyLeds[kMuteWhiteKeyBase + v] = evaluateVoiceSoundLedSteady(state, v);
     }
+    if (isKeyLoopLedAuthoritative(hud)) {
+        const float savePulse01 = static_cast<float>(hud.savePulseQ8) * (1.0f / 255.0f);
+        setPanelBtnLed(outLeds, ButtonId::Rec,
+                       computeKeyLoopRecLed(state.global.masterRun, hud, savePulse01));
+    }
     if (hud.shiftHeld && !hud.saveArmed) {
-        if (hud.arpPageOpen && hud.arpUndoCount > 0u) {
+        if (hud.arpUndoCount > 0u || (hud.arpPageOpen && hud.shiftFocus == ShiftFocus::Undo)) {
             const float arpPulse01 = static_cast<float>(hud.arpPulseQ8) * (1.0f / 255.0f);
             setPanelBtnLed(outLeds, ButtonId::Arp, clampf(0.65f + 0.35f * arpPulse01, 0.0f, 1.0f));
         }

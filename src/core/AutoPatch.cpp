@@ -357,39 +357,38 @@ void AutoPatchEngine::fillSub(PatchFrame& out) noexcept {
 void AutoPatchEngine::fillStarved(PatchFrame& out) noexcept {
     const float rootHz = kMusicalRootHz[1u + randIndex(9u)]; // 36.71 .. 82.41 Hz
     const auto& ivs = kStarvedIntervals[randIndex(kStarvedIntervals.size())];
-    out.circuitCoupling = randRange(0.52f, 0.86f);
+    out.circuitCoupling = randRange(0.44f, 0.70f);
 
     for (size_t v = 0u; v < kNumOscillators; ++v) {
         VoiceParams& vp = out.voices[v];
         vp.frequencyHz = rootHz * ivs[v] * (1.0f + randRange(-0.015f, 0.015f));
         vp.pulseWidth = (rand01() < 0.5f) ? randRange(0.14f, 0.34f) : randRange(0.66f, 0.86f);
-        vp.drift = randRange(0.16f, 0.45f);
-        vp.amplitude = (v < 3u) ? randRange(0.72f, 0.90f) : randRange(0.56f, 0.78f);
+        vp.drift = randRange(0.16f, 0.42f);
+        vp.amplitude = (v < 2u) ? randRange(0.64f, 0.80f) : randRange(0.48f, 0.68f);
         vp.pan = (v == 0u) ? randRange(-0.22f, 0.22f)
                            : ((v & 1u) != 0u ? -1.0f : 1.0f) * randRange(0.32f, 0.76f);
 
         if (v < 2u) {
             vp.lpCutoffHz = randLog(420.0f, 2400.0f);
-            vp.lpResonance = randRange(0.32f, 0.56f);
-            vp.hpCutoffHz = randLog(18.0f, 95.0f);
-            vp.hpResonance = randRange(0.20f, 0.44f);
+            vp.lpResonance = randRange(0.30f, 0.52f);
         } else {
             vp.hpCutoffHz = randLog(90.0f, 650.0f);
-            vp.hpResonance = randRange(0.30f, 0.54f);
+            vp.hpResonance = randRange(0.28f, 0.50f);
             vp.lpCutoffHz = randLog(1600.0f, 7500.0f);
-            vp.lpResonance = randRange(0.28f, 0.50f);
+            vp.lpResonance = randRange(0.26f, 0.48f);
         }
 
         vp.lfoTarget = (v == 3u) ? LfoTarget::Pitch
                                  : ((v == 1u) ? LfoTarget::PulseWidth : LfoTarget::LpCutoff);
-        vp.lfoShape = randRange(0.45f, 0.95f);
-        vp.lfoRateHz = randLog(0.40f, 7.50f);
-        vp.lfoDepth = (v == 3u) ? randRange(0.14f, 0.36f) : randRange(0.24f, 0.54f);
+        const bool isFilterLfo = (vp.lfoTarget == LfoTarget::LpCutoff);
+        vp.lfoShape = isFilterLfo ? randRange(0.18f, 0.58f) : randRange(0.35f, 0.92f);
+        vp.lfoRateHz = isFilterLfo ? randLog(0.30f, 3.60f) : randLog(0.40f, 6.20f);
+        vp.lfoDepth = (v == 3u) ? randRange(0.14f, 0.34f) : randRange(0.22f, 0.50f);
 
         vp.lfoBTarget = (v == 0u) ? LfoTarget::Amplitude : LfoTarget::LfoARate;
-        vp.lfoBShape = randRange(0.35f, 0.90f);
-        vp.lfoBRateHz = randLog(0.25f, 4.20f);
-        vp.lfoBDepth = randRange(0.20f, 0.52f);
+        vp.lfoBShape = randRange(0.20f, 0.85f);
+        vp.lfoBRateHz = randLog(0.22f, 2.80f);
+        vp.lfoBDepth = randRange(0.18f, 0.40f);
     }
 }
 
@@ -502,7 +501,7 @@ void AutoPatchEngine::fillPulse(PatchFrame& out) noexcept {
 
 void AutoPatchEngine::fillBent(PatchFrame& out) noexcept {
     const float rootHz = kMusicalRootHz[3u + randIndex(9u)]; // 43.65 .. 98.0 Hz
-    out.circuitCoupling = randRange(0.35f, 0.78f);
+    out.circuitCoupling = randRange(0.28f, 0.64f);
 
     // OSC 1 stays grounded as a low harmonic anchor so Bent patches remain musical.
     VoiceParams& anchor = out.voices[0];
@@ -531,22 +530,25 @@ void AutoPatchEngine::fillBent(PatchFrame& out) noexcept {
         vp.frequencyHz = rootHz * randRange(1.5f, 6.0f);
         vp.pulseWidth = randRange(0.16f, 0.78f);
         vp.drift = randRange(0.10f, 0.34f);
-        vp.hpCutoffHz = (v >= 2u) ? randLog(120.0f, 900.0f) : randLog(40.0f, 180.0f);
-        vp.hpResonance = randRange(0.18f, 0.46f);
+        if (v >= 2u) {
+            vp.hpCutoffHz = randLog(120.0f, 900.0f);
+            vp.hpResonance = randRange(0.18f, 0.46f);
+        }
         vp.lpCutoffHz = randLog(1400.0f, 9500.0f);
-        vp.lpResonance = randRange(0.24f, 0.52f);
+        vp.lpResonance = randRange(0.24f, 0.50f);
         vp.amplitude = randRange(0.34f, 0.64f);
         vp.pan = ((v & 1u) != 0u ? -1.0f : 1.0f) * randRange(0.34f, 0.84f);
 
         vp.lfoTarget = kAudioTargets[(v - 1u) % kAudioTargets.size()];
-        vp.lfoShape = randRange(0.0f, 0.65f);
-        vp.lfoRateHz = randLog(18.0f, 240.0f);
-        vp.lfoDepth = randRange(0.22f, 0.54f);
+        const bool isFilterLfo = (vp.lfoTarget == LfoTarget::LpCutoff);
+        vp.lfoShape = randRange(0.0f, 0.42f);
+        vp.lfoRateHz = isFilterLfo ? randLog(4.5f, 18.0f) : randLog(10.0f, 26.0f);
+        vp.lfoDepth = randRange(0.22f, 0.52f);
 
-        vp.lfoBTarget = (v == 3u) ? LfoTarget::LfoADepth : LfoTarget::LfoARate;
-        vp.lfoBShape = randRange(0.0f, 0.75f);
-        vp.lfoBRateHz = randLog(0.22f, 4.50f);
-        vp.lfoBDepth = randRange(0.24f, 0.85f);
+        vp.lfoBTarget = isFilterLfo ? LfoTarget::LfoADepth : LfoTarget::LfoARate;
+        vp.lfoBShape = randRange(0.0f, 0.55f);
+        vp.lfoBRateHz = randLog(0.20f, 3.20f);
+        vp.lfoBDepth = isFilterLfo ? randRange(0.24f, 0.58f) : randRange(0.18f, 0.42f);
     }
 }
 

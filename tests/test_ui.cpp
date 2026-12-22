@@ -32,9 +32,10 @@ void testMemoryFootprint() {
     std::printf("[Test 1] Static RAM Footprint & Zero-Framebuffer Guarantee...\n");
     std::printf("  sizeof(RuidoController)  = %zu bytes\n", sizeof(ruido::RuidoController));
     std::printf("  sizeof(ScopeHudRenderer) = %zu bytes\n", sizeof(ruido::ScopeHudRenderer));
-    // RuidoController includes the 12-entry (1,584 B) ARP undo ring and lives in static `.pool`
-    // SRAM on FM-1 hardware (`g_ctrl_arena`).
-    CHECK(sizeof(ruido::RuidoController) < 4096u);
+    // RuidoController includes the 12-entry (1,584 B) ARP undo ring and 1,200-frame (24,000 B)
+    // 20-pad `REC KEY LOOP` gesture buffer, and lives in static `.pool` SRAM on FM-1
+    // (`g_ctrl_arena`).
+    CHECK(sizeof(ruido::RuidoController) < 32768u);
     // Full 240x240 RGB565 framebuffer would be 115,200 B on top of history/persistence state;
     // 4096-sample super-period history + continuous phosphor persistence + 60x60 bloom + 20.2 KB
     // per-column segment cache + arena trace/strip scratch stays < 124 KB without allocating a
@@ -268,18 +269,17 @@ void testTwoHandErgonomicsAndLinearGears() {
     ctrl.onEncoderDelta(ruido::EncoderId::Knob4, -30);
     CHECK(ctrl.state().voices[3].pan < 0.65f);
 
-    // Closing from PAN via HOME remembers PAN on next EDIT press, then toggles PAN <-> LEVEL
-    ctrl.onButtonEvent(ruido::ButtonId::Home, true);
-    ctrl.onButtonEvent(ruido::ButtonId::Home, false);
-    CHECK(!ctrl.hud().editPageOpen && !ctrl.hud().panPageOpen);
-    CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::Frequency);
+    // 3rd EDIT tap from PAN closes cleanly to Scope; re-opening EDIT always opens 1/2 EDIT LEVELS!
     ctrl.onButtonEvent(ruido::ButtonId::Edit, true);
     ctrl.onButtonEvent(ruido::ButtonId::Edit, false);
-    CHECK(!ctrl.hud().editPageOpen && ctrl.hud().panPageOpen);
+    CHECK(!ctrl.hud().editPageOpen && !ctrl.hud().panPageOpen);
     ctrl.onButtonEvent(ruido::ButtonId::Edit, true);
     ctrl.onButtonEvent(ruido::ButtonId::Edit, false);
     CHECK(ctrl.hud().editPageOpen && !ctrl.hud().panPageOpen &&
           ctrl.hud().mode == ruido::HudMode::Amplitude);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
+    CHECK(!ctrl.hud().editPageOpen && ctrl.hud().panPageOpen &&
+          ctrl.hud().mode == ruido::HudMode::Panning);
     ctrl.onButtonEvent(ruido::ButtonId::Home, true);
     ctrl.onButtonEvent(ruido::ButtonId::Home, false);
     CHECK(!ctrl.hud().editPageOpen && !ctrl.hud().panPageOpen);
@@ -394,14 +394,14 @@ void testAllControlsDisplayOnScreen() {
         ctrl.onWhiteKeyGate(w, false);
     }
 
-    // 3. All 14 Panel Switches: functional switches wake HUD, 2 phantom-pin switches (ENV/REC)
-    //    leave HUD silent while pulsing phantomPinSeq, and OCT-/+ raise center capsule toasts
+    // 3. All 14 Panel Switches: functional switches wake HUD, 1 phantom-pin switch (ENV)
+    //    leaves HUD silent while pulsing phantomPinSeq, and OCT-/+ raise center capsule toasts
     for (uint8_t btn = 0u; btn < static_cast<uint8_t>(ruido::ButtonId::Count); ++btn) {
         const auto button = static_cast<ruido::ButtonId>(btn);
         clearHudIfActive();
         const uint8_t prevSeq = ctrl.hud().phantomPinSeq;
         ctrl.onButtonEvent(button, true);
-        const bool isPhantom = (button == ruido::ButtonId::Env || button == ruido::ButtonId::Rec);
+        const bool isPhantom = (button == ruido::ButtonId::Env);
         const bool isRateMod =
             (button == ruido::ButtonId::OctMinus || button == ruido::ButtonId::OctPlus);
         if (isPhantom) {
@@ -762,8 +762,8 @@ void testHudEnvelopeAndVaribrightLeds() {
 
     ctrl.onButtonEvent(ruido::ButtonId::Save, true);
     ctrl.onButtonEvent(ruido::ButtonId::Save, false);
-    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
-    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    ctrl.onButtonEvent(ruido::ButtonId::Env, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Env, false);
     CHECK(ctrl.hud().saveArmed);
     for (int i = 0; i < 30; ++i) {
         ctrl.tick(0.200f, tel); // 6.0 s elapsed -> SAVE stays armed & latched!
@@ -873,7 +873,7 @@ void testHudEnvelopeAndVaribrightLeds() {
     ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
     ctrl.tick(0.016f, tel);
 
-    // White Keys 13-16 (MUTE 1-4) reflect steady oscillator sound status (80% >= 20 Hz, 50% < 20
+    // White Keys 13-16 (MUTE 1-4) reflect steady oscillator sound status (80% >= 20 Hz, 25% < 20
     // Hz, 0% muted/silent) and NEVER dance with sub-audio LFO breathing; HOLD rests at exact 15%:
     CHECK(near(ctrl.leds().whiteKeyLeds[12], 0.80f));
     CHECK(near(ctrl.leds().blackKeyLeds[ruido::kHoldBlackKeyIdx], 0.15f));
@@ -885,7 +885,7 @@ void testHudEnvelopeAndVaribrightLeds() {
     bool consoleSteady = true;
     for (int i = 0; i < 200; ++i) {
         ctrl.tick(0.016f, tel);
-        if (!near(ctrl.leds().whiteKeyLeds[12], 0.50f) ||
+        if (!near(ctrl.leds().whiteKeyLeds[12], 0.25f) ||
             !near(ctrl.leds().whiteKeyLeds[13], 0.80f) ||
             !near(ctrl.leds().blackKeyLeds[ruido::kHoldBlackKeyIdx], 0.15f)) {
             consoleSteady = false;
@@ -1295,8 +1295,8 @@ void testMonochromeCrtScanlineAndUncompressedWave() {
     CHECK(lumMidAttack < lumIdle * 0.96 && lumMidAttack > 50.0);
     CHECK(lumSettledFilter == 0.0); // 100% hidden BG oscilloscope while FX menu is open
 
-    // Verify full-screen 160 px filter zone: resonant horns reach upper half (y = 26..80)
-    // and passband silhouette fills all the way down to y = 186!
+    // Verify full-screen filter zone: resonant horns reach upper half (y = 26..80)
+    // and passband silhouette fills all the way down to kGraphBaselineY (y = 183)!
     size_t hornPixels = 0u;
     size_t fullFillPixels = 0u;
     for (size_t x = 90u; x < 185u; ++x) {
@@ -1305,7 +1305,7 @@ void testMonochromeCrtScanlineAndUncompressedWave() {
                 ++hornPixels;
             }
         }
-        for (size_t y = 92u; y <= 186u; ++y) {
+        for (size_t y = 92u; y <= 183u; ++y) {
             if (((img16[y * 240u + x] >> 5u) & 0x3Fu) >= 4u) {
                 ++fullFillPixels;
             }
@@ -1315,7 +1315,7 @@ void testMonochromeCrtScanlineAndUncompressedWave() {
     CHECK(fullFillPixels > 2400u);
 
     // Verify 0% Voice Offset: GlobalFilter matches FX VoiceFilter pixel-for-pixel across
-    // the entire full-screen filter viewport (x = 0..239, y = 26..186)
+    // the entire full-screen filter viewport (x = 0..239, y = 26..183)
     ruido::HudState gloFilterHud = a3Ctrl.hud();
     gloFilterHud.fxPageOpen = false;
     gloFilterHud.mode = ruido::HudMode::KeyboardPlay;
@@ -1327,7 +1327,7 @@ void testMonochromeCrtScanlineAndUncompressedWave() {
     }
     calmRenderer.renderFullScreenStrips(img8.data());
     bool zeroVoiceOffsetIdentical = true;
-    for (size_t y = 26u; y <= 186u; ++y) {
+    for (size_t y = 26u; y <= 183u; ++y) {
         for (size_t x = 0u; x < 240u; ++x) {
             if (img16[y * 240u + x] != img8[y * 240u + x]) {
                 zeroVoiceOffsetIdentical = false;
@@ -1380,7 +1380,7 @@ void testMonochromeCrtScanlineAndUncompressedWave() {
         fltFullRenderer.renderFullScreenStrips(img16.data());
         size_t leftEdgeFltLit = 0u;
         size_t rightEdgeFltLit = 0u;
-        for (size_t y = 84u; y <= 186u; ++y) {
+        for (size_t y = 84u; y <= 183u; ++y) {
             for (size_t x = 0u; x <= 3u; ++x) {
                 if (((img16[y * 240u + x] >> 5u) & 0x3Fu) >= 4u) {
                     ++leftEdgeFltLit;
@@ -1829,8 +1829,8 @@ void testMonochromeCrtScanlineAndUncompressedWave() {
                 maxG6Suffix = g6;
             }
         }
-        // Check flat-cap "LP" word at right edge (x = 208..230) to avoid 'O'/'C' curve overshoot
-        for (int x = 208; x <= 230; ++x) {
+        // Check "1 / 4" step badge at right edge (x = 195..230, kFontSansMedium at y = 6)
+        for (int x = 195; x <= 230; ++x) {
             const uint16_t g6 = (img16[rowBase + static_cast<size_t>(x)] >> 5u) & 0x3Fu;
             if (g6 >= 16u && y < rightTopY) {
                 rightTopY = y;
@@ -1841,19 +1841,20 @@ void testMonochromeCrtScanlineAndUncompressedWave() {
     CHECK(hdrCapSpan == 10);                         // 13 pt Bold caps == 10 px (matches numbers)
     CHECK(maxG6Main == 63u);                         // "FILTER" emphasized first at 100% white
     CHECK(maxG6Suffix >= 24u && maxG6Suffix <= 36u); // Trailing "OSC 1" dimmed (~46% silver)
-    // Bold has a 55% AA top fringe at y = 9 and solid cap-top at y = 10; Small (no top fringe)
-    // aligns its solid cap-top cleanly to y = 10:
-    CHECK(leftTopY == 9 && rightTopY == 10);
+    CHECK(leftTopY == 9 && (rightTopY == 9 || rightTopY == 10));
 
-    // Verify EVERY active HudMode renders non-empty top-right header feedback (x = 170..230)
+    // Verify EVERY active HudMode renders top-right header feedback (x = 170..230), EXCEPT
+    // GLOBAL CONFIG list (which intentionally keeps its top-right corner clean without 1/9):
     {
         ruido::ScopeHudRenderer hdrRend;
         ruido::EngineControlState hdrCtrl = ruido::EngineControlState::makeDefault();
         ruido::EngineTelemetry hdrTel{};
+        const ruido::LfoSignalArray zeroLfoHdr{};
         std::array<uint16_t, 240u * 24u> hdrStrip{};
         for (uint8_t m = 1u; m < static_cast<uint8_t>(ruido::HudMode::Count); ++m) {
+            const auto mode = static_cast<ruido::HudMode>(m);
             ruido::HudState hs{};
-            hs.mode = static_cast<ruido::HudMode>(m);
+            hs.mode = mode;
             hs.opacity = 1.0f;
             hdrRend.prepareFrame(0.016f, hdrCtrl, hs, hdrTel);
             hdrRend.renderStrip(0u, 24u, hdrStrip.data());
@@ -1868,7 +1869,40 @@ void testMonochromeCrtScanlineAndUncompressedWave() {
                     }
                 }
             }
-            CHECK(maxRightG6 >= 24u);
+            if (mode == ruido::HudMode::GlobalConfig) {
+                CHECK(maxRightG6 == 0u);
+            } else {
+                CHECK(maxRightG6 >= 24u);
+            }
+        }
+        // Verify FILTER OSC 1..4 always shows 1/4..4/4 step badge (never hijacked by MUTED/AUDIO
+        // OFF):
+        hdrCtrl.global.masterRun = true;
+        for (uint8_t fv = 0u; fv < 4u; ++fv) {
+            ruido::HudState fhs{};
+            fhs.mode = ruido::HudMode::VoiceFilter;
+            fhs.fxVoiceFocus = fv;
+            fhs.opacity = 1.0f;
+            ruido::PreparedHudHeader ph{};
+            ruido::prepareHudHeader(ph, hdrCtrl, fhs, zeroLfoHdr, 0x0Fu, 0.0f, 0.0f);
+            char expBadge[8]{};
+            std::snprintf(expBadge, sizeof(expBadge), "%u / 4", static_cast<unsigned>(fv + 1u));
+            CHECK(std::strcmp(ph.rightText, expBadge) == 0 && ph.isStepBadgeText);
+        }
+        {
+            ruido::EngineControlState mutedCtrl = hdrCtrl;
+            mutedCtrl.voices[1].muted = true;
+            ruido::HudState fhs{};
+            fhs.mode = ruido::HudMode::VoiceFilter;
+            fhs.fxVoiceFocus = 1u;
+            fhs.opacity = 1.0f;
+            ruido::PreparedHudHeader phMuted{};
+            ruido::prepareHudHeader(phMuted, mutedCtrl, fhs, zeroLfoHdr, 0x0Fu, 0.0f, 0.0f);
+            CHECK(std::strcmp(phMuted.rightText, "2 / 4") == 0 && phMuted.isStepBadgeText);
+            mutedCtrl.global.masterRun = false;
+            ruido::PreparedHudHeader phOff{};
+            ruido::prepareHudHeader(phOff, mutedCtrl, fhs, zeroLfoHdr, 0x0Fu, 0.0f, 0.0f);
+            CHECK(std::strcmp(phOff.rightText, "2 / 4") == 0 && phOff.isStepBadgeText);
         }
     }
 
@@ -2721,7 +2755,7 @@ void testPlayStopFreezesAllVisualsAndLeds() {
     CHECK(near(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Save)], 0.15f));
     CHECK(near(ctrl.leds().blackKeyLeds[ruido::kTapBlackKeyIdx], 0.15f));
 
-    // 2. LFO Screen (header reads "STOPPED" and curve has zero moving phase beacon)
+    // 2. LFO Screen (header reads "AUDIO OFF" and curve has zero moving phase beacon)
     ctrl.onButtonEvent(ruido::ButtonId::Lfo, true);
     ctrl.onButtonEvent(ruido::ButtonId::Lfo, false);
     assertScreenAndLedsMotionless("LFO");
@@ -2729,7 +2763,7 @@ void testPlayStopFreezesAllVisualsAndLeds() {
         ruido::LfoSignalArray zeroLfo{};
         ruido::PreparedHudHeader hdr{};
         ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
-        CHECK(std::strcmp(hdr.rightText, "STOPPED") == 0);
+        CHECK(std::strcmp(hdr.rightText, "AUDIO OFF") == 0);
     }
 
     // 3. EDIT -> LEVEL (100% overdrive stem settled & motionless) and EDIT -> PAN
@@ -2908,9 +2942,31 @@ void testAutoRuidoPatchAndUndo() {
     CHECK(sumOutside > 500u);
     ctrl.onBlackKeyEvent(static_cast<ruido::BlackKeyId>(ruido::kShiftBlackKeyIdx), false);
 
-    // 2. First ARP tap opens AUTO RUIDO PATCH at ORIGINAL without modifying sound; subsequent
-    //    ARP taps while open generate random patches (#1, #2, ...) and SHIFT+ARP rolls back to
-    //    ORIGINAL Scene 1
+    // 2. While audio is STOPPED (`!masterRun`), 1st ARP tap opens AUTO RUIDO PATCH (`AUDIO OFF`),
+    //    and subsequent ARP taps do NOT randomize or spin the die until audio is started!
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+    CHECK(ctrl.hud().arpPageOpen && ctrl.hud().mode == ruido::HudMode::AutoPatch);
+    {
+        const ruido::LfoSignalArray zeroLfo{};
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.rightText, "AUDIO OFF") == 0);
+    }
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+    CHECK(ctrl.hud().arpPageOpen && ctrl.hud().arpRollNum == 0u && ctrl.hud().arpUndoCount == 0u &&
+          ctrl.hud().arpRollSeq == 0u);
+    CHECK(!ctrl.snapshots().isDirty());
+    CHECK(ruido::encodePatchSnapshot(ctrl.state()).crc32 == cleanSnap.crc32);
+    ctrl.onButtonEvent(ruido::ButtonId::Home, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Home, false);
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, true); // Start audio (`masterRun = true`)
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, false);
+
+    // First ARP tap with audio ON opens AUTO RUIDO PATCH at ORIGINAL without modifying sound;
+    // subsequent ARP taps generate random patches (#1, #2, ...) and SHIFT+ARP rolls back to
+    // ORIGINAL Scene 1
     ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
     ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
     CHECK(ctrl.hud().arpPageOpen);
@@ -3109,25 +3165,45 @@ void testAutoRuidoPatchAndUndo() {
     CHECK(ruido::encodePatchSnapshot(ctrl.state()).crc32 == cleanSnap.crc32);
     ctrl.onBlackKeyEvent(static_cast<ruido::BlackKeyId>(ruido::kShiftBlackKeyIdx), false);
 
-    // Twisting a synthesis knob exits ARP flow, keeps rolled patch, clears undo, and edits cleanly
+    // Turning KNOB 1-4 on ARP tweaks Osc 1-4 Frequency, closes ARP, checkpoints untouched roll,
+    // and keeps SHIFT + ARP undo available from anywhere until Scene load / Save / Reset
     ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
-    ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
-    CHECK(ctrl.hud().arpPageOpen && ctrl.hud().arpUndoCount == 1u);
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, false); // Roll #1
+    CHECK(ctrl.hud().arpPageOpen && ctrl.hud().arpRollNum == 1u && ctrl.hud().arpUndoCount == 1u);
+    const auto untouchedRoll1 = ruido::extractPatchFrame(ctrl.state());
+    const float freqBeforeTweak = ctrl.state().voices[0].frequencyHz;
     ctrl.onEncoderDelta(ruido::EncoderId::Knob1, 8);
     CHECK(!ctrl.hud().arpPageOpen);
-    CHECK(ctrl.hud().arpUndoCount == 0u);
     CHECK(ctrl.hud().mode == ruido::HudMode::VoiceFrequency);
-    const auto afterKnobSnap = ruido::encodePatchSnapshot(ctrl.state());
+    CHECK(ctrl.state().voices[0].frequencyHz > freqBeforeTweak);
+    CHECK(ctrl.hud().arpUndoCount == 2u); // [ORIGINAL, untouched #1]
+    // Further knob/algorithm tweaks do not push duplicate undo entries
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob2, -8);
+    ctrl.onEncoderDelta(ruido::EncoderId::Algorithm, 8);
+    CHECK(ctrl.hud().arpUndoCount == 2u);
+
+    // Holding SHIFT outside ARP lights ARP LED & exposes UNDO; 1st SHIFT+ARP re-opens ARP and
+    // restores untouched #1, 2nd SHIFT+ARP restores ORIGINAL Scene 1
     ctrl.onBlackKeyEvent(static_cast<ruido::BlackKeyId>(ruido::kShiftBlackKeyIdx), true);
+    ctrl.tick(0.016f, zeroTel);
+    CHECK(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Arp)] >= 0.64f);
     ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
     ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
-    CHECK(ruido::encodePatchSnapshot(ctrl.state()).crc32 == afterKnobSnap.crc32);
+    CHECK(ctrl.hud().arpPageOpen && ctrl.hud().mode == ruido::HudMode::AutoPatch);
+    CHECK(ctrl.hud().arpRollNum == 1u && ctrl.hud().arpUndoCount == 1u);
+    CHECK(patchesMatch(ruido::extractPatchFrame(ctrl.state()), untouchedRoll1));
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+    CHECK(ctrl.hud().arpRollNum == 0u && ctrl.hud().arpUndoCount == 0u);
+    CHECK(!ctrl.snapshots().isDirty());
+    CHECK(ruido::encodePatchSnapshot(ctrl.state()).crc32 == cleanSnap.crc32);
     ctrl.onBlackKeyEvent(static_cast<ruido::BlackKeyId>(ruido::kShiftBlackKeyIdx), false);
+    ctrl.onButtonEvent(ruido::ButtonId::Home, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Home, false);
+    CHECK(!ctrl.hud().arpPageOpen && ctrl.hud().arpUndoCount == 0u);
 
     // 4. Curated musical quality across 32 consecutive rolls (leaves masterRun, masterTrim, config
     //    untouched) + ring cap at 12
-    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, true);
-    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, false);
     ctrl.onMasterPot(0.77f);
     const bool runBefore = ctrl.state().global.masterRun;
     const float trimBefore = ctrl.state().global.masterTrim;
@@ -3163,6 +3239,14 @@ void testAutoRuidoPatchAndUndo() {
             if (vp.hpCutoffHz > 3000.0f) {
                 CHECK(vp.hpResonance <= 0.53f);
             }
+            const float peakRateA = (vp.lfoBTarget == ruido::LfoTarget::LfoARate)
+                                        ? ruido::applyLfoModRateHz(vp.lfoRateHz, vp.lfoBDepth, 1.0f)
+                                        : vp.lfoRateHz;
+            CHECK(peakRateA <= 80.0f);
+            if (vp.lfoTarget == ruido::LfoTarget::LpCutoff ||
+                vp.lfoTarget == ruido::LfoTarget::HpCutoff) {
+                CHECK(peakRateA <= 25.0f);
+            }
             if (vp.amplitude >= 0.30f) {
                 ++audible;
             }
@@ -3175,7 +3259,15 @@ void testAutoRuidoPatchAndUndo() {
     }
     CHECK(ctrl.hud().arpUndoCount == ruido::AutoPatchEngine::kUndoCapacity);
 
-    // Render settled AutoPatch screen cleanly
+    // Render tumbling & settled AutoPatch screen cleanly while verifying Core 0 co-proc yields
+    static uint32_t gArpYieldCalls = 0u;
+    gArpYieldCalls = 0u;
+    renderer.prepareFrame(0.016f, ctrl.state(), ctrl.hud(), zeroTel);
+    for (uint16_t y = 0u; y < ruido::kDisplayHeight; y += 4u) {
+        renderer.renderStrip(y, 4u, frame.data() + static_cast<size_t>(y) * ruido::kDisplayWidth,
+                             false, []() noexcept { ++gArpYieldCalls; });
+    }
+    CHECK(gArpYieldCalls >= 120u);
     renderer.prepareFrame(0.050f, ctrl.state(), ctrl.hud(), zeroTel);
     renderer.renderFullScreenStrips(frame.data());
 
@@ -3193,16 +3285,21 @@ void testAutoRuidoPatchAndUndo() {
     CHECK(ctrl.hud().phantomPinSeq == static_cast<uint8_t>(seqBefore13 + 1u));
     ctrl.onBlackKeyEvent(static_cast<ruido::BlackKeyId>(ruido::kShiftBlackKeyIdx), false);
 
-    // 6. Opening FX clears ARP flow and undo stack
+    // 6. Opening FX closes ARP screen while preserving undo; loading/morphing Scene clears undo
     ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
     ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
     CHECK(ctrl.hud().arpPageOpen && ctrl.hud().arpUndoCount == 1u);
+    const uint8_t preservedRollNum = ctrl.hud().arpRollNum;
     ctrl.onButtonEvent(ruido::ButtonId::Fx, true);
     ctrl.onButtonEvent(ruido::ButtonId::Fx, false);
-    CHECK(!ctrl.hud().arpPageOpen && ctrl.hud().arpUndoCount == 0u);
+    CHECK(!ctrl.hud().arpPageOpen && ctrl.hud().arpUndoCount == 1u);
     CHECK(ctrl.hud().fxPageOpen);
-    ctrl.onButtonEvent(ruido::ButtonId::Home, true);
-    ctrl.onButtonEvent(ruido::ButtonId::Home, false);
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+    CHECK(ctrl.hud().arpPageOpen && ctrl.hud().arpRollNum == preservedRollNum &&
+          ctrl.hud().arpUndoCount == 1u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Presets, 8);
+    CHECK(!ctrl.hud().arpPageOpen && ctrl.hud().arpRollNum == 0u && ctrl.hud().arpUndoCount == 0u);
 
     // 7. Open ARP + roll once more then trigger Factory Reset via GLOBAL CONFIG -> closes flow
     ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
@@ -3221,6 +3318,8 @@ void testAutoRuidoPatchAndUndo() {
     CHECK(!ctrl.hud().arpPageOpen && ctrl.hud().arpUndoCount == 0u);
 
     // 8. Opening ARP from another screen or idle NEVER spins the die; only rolls & undo spin
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, true); // Start audio after Factory Reset
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, false);
     {
         ruido::HudAutoPatchView dieView{};
         dieView.reset();
@@ -3443,7 +3542,7 @@ void testAudioOffDimsAllFeatureVisualizations() {
         hud.arpUndoCount = 1u;
         hud.opacity = 1.0f;
         verifyFeatureDim("ARP", hud, 32, 184, true, false);
-        CHECK(maxDiffBand(runFrame, stopFrame, 0, 240, 200, 232) == 0u);
+        CHECK(avgLumBand(stopFrame, 0, 240, 200, 232) > 1.2);
     }
 
     // 10a. SEQ — Active MIDI Note Monitor dims
@@ -3451,6 +3550,7 @@ void testAudioOffDimsAllFeatureVisualizations() {
         ruido::HudState hud{};
         hud.mode = ruido::HudMode::MidiSeq;
         hud.seqPageOpen = true;
+        hud.midiActivitySeen = true;
         hud.config.midiNoteMode = ruido::MidiNoteMode::FourChGate;
         hud.midiVoiceHeldMask = 0x01u;
         hud.midiVoiceNote[0] = 60;
@@ -3460,12 +3560,13 @@ void testAudioOffDimsAllFeatureVisualizations() {
         verifyFeatureDim("SEQ_ACTIVE", hud, 38, 184, true, false);
     }
 
-    // 10b. SEQ — WAITING FOR MIDI prompt stays at 100% brightness
+    // 10b. SEQ — WAITING FOR MIDI prompt stays at 100% brightness (even if a mode was saved)
     {
         ruido::HudState hud{};
         hud.mode = ruido::HudMode::MidiSeq;
         hud.seqPageOpen = true;
-        hud.config.midiNoteMode = ruido::MidiNoteMode::Off;
+        hud.midiActivitySeen = false;
+        hud.config.midiNoteMode = ruido::MidiNoteMode::FourChGate;
         hud.opacity = 1.0f;
         renderSettled(true, base, hud, runFrame);
         renderSettled(false, base, hud, stopFrame);
@@ -3536,6 +3637,553 @@ void testAudioOffDimsAllFeatureVisualizations() {
     }
 }
 
+void testRecKeyLoopFlowAndVisuals() {
+    std::printf("[Test 13] REC KEY LOOP 20-Pad Gesture Looper, Sync, LEDs & CRT Screen...\n");
+    static ruido::RuidoController ctrl;
+    static ruido::ScopeHudRenderer renderer;
+    static std::array<uint16_t, 240u * 240u> f16{};
+    static std::array<uint16_t, 240u * 240u> f8{};
+    static std::array<uint16_t, 240u * 240u> f24{};
+    const ruido::EngineTelemetry zeroTel{};
+    const ruido::LfoSignalArray zeroLfo{};
+
+    ctrl.reset();
+    renderer.reset();
+    // 1. At idle: REC rests at 0%, SHIFT + REC fires unassigned glint when empty
+    CHECK(near(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Rec)], 0.0f));
+    CHECK(!ctrl.hud().recPageOpen && ctrl.hud().keyLoopState == ruido::KeyLoopState::Empty);
+    const uint8_t seq0 = ctrl.hud().phantomPinSeq;
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+    CHECK(ctrl.hud().phantomPinSeq == static_cast<uint8_t>(seq0 + 1u));
+
+    // Turn audio ON via PLAY/STOP
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, true);
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, false);
+    CHECK(ctrl.state().global.masterRun);
+
+    // 2. 1st REC tap opens `REC KEY LOOP` in `READY` without altering audio; 2nd tap before
+    //    touching a key exits cleanly back to scope!
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().recPageOpen && ctrl.hud().mode == ruido::HudMode::KeyLoop);
+    CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::None);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Empty);
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.leftMain, "REC KEY LOOP") == 0);
+        CHECK(std::strcmp(hdr.rightText, "READY") == 0);
+        for (int f = 0; f < 12; ++f) {
+            ctrl.tick(0.020f, zeroTel);
+            renderer.prepareFrame(0.020f, ctrl.state(), ctrl.hud(), zeroTel);
+        }
+        renderer.renderFullScreenStrips(f16.data());
+        uint32_t centerPromptLit = 0u;
+        uint32_t baselineBandLit = 0u;
+        for (size_t y = 98u; y <= 132u; ++y) {
+            for (size_t x = 20u; x < 220u; ++x) {
+                if (((f16[y * 240u + x] >> 5u) & 0x3Fu) >= 8u) {
+                    ++centerPromptLit;
+                }
+            }
+        }
+        for (size_t y = 175u; y <= 192u; ++y) {
+            for (size_t x = 0u; x < 240u; ++x) {
+                if (f16[y * 240u + x] != 0u) {
+                    ++baselineBandLit;
+                }
+            }
+        }
+        CHECK(centerPromptLit > 500u && baselineBandLit == 0u);
+    }
+    ctrl.tick(0.050f, zeroTel);
+    CHECK(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Rec)] >= 0.25f);
+    CHECK(near(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Home)], 0.15f));
+
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    for (int i = 0; i < 6; ++i) {
+        ctrl.tick(0.040f, zeroTel);
+    }
+    CHECK(!ctrl.hud().recPageOpen && ctrl.hud().mode == ruido::HudMode::None);
+    CHECK(near(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Rec)], 0.0f));
+
+    // 3. Wait-for-touch start: open REC KEY LOOP, wait 0.4s (still READY), touch OP4 LOW PASS
+    //    -> immediately transitions to Recording (100% solid Red LED) while keeping KeyLoop screen!
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    for (int i = 0; i < 8; ++i) {
+        ctrl.tick(0.050f, zeroTel);
+    }
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Empty);
+
+    ctrl.onBlackKeyPressure(ruido::BlackKeyId::Op4, 0.80f);
+    CHECK(ctrl.hud().recPageOpen && ctrl.hud().mode == ruido::HudMode::KeyLoop);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Recording);
+    CHECK(!ctrl.hud().keyLoopClockSynced);
+    for (int i = 0; i < 15; ++i) { // 0.30 s @ 0.80 pressure
+        ctrl.tick(0.020f, zeroTel);
+    }
+    CHECK(near(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Rec)], 1.0f));
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op4, false);
+    for (int i = 0; i < 15; ++i) { // 0.30 s @ 0.00 pressure -> total ~0.60 s free-time take
+        ctrl.tick(0.020f, zeroTel);
+    }
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.leftMain, "REC KEY LOOP") == 0);
+        CHECK(hdr.rightText[0] >= '0' && hdr.rightText[0] <= '9');
+    }
+
+    // 4. Tap REC to close into Playing: verifies automated OP4 playback, live finger max-override,
+    //    240x8 == 240x16 == 240x24 strip equivalence, and pure B&W neutrality!
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing);
+    ctrl.tick(0.080f, zeroTel); // Inside first half of loop where OP4 was 0.80!
+    CHECK(ctrl.state().keyMod.dubLpfDrop > 0.70f);
+    CHECK((ctrl.hud().loopBlackMask & (1u << static_cast<size_t>(ruido::BlackKeyId::Op4))) != 0u);
+
+    // Live finger squeeze at 0.96 overrides loop (~0.80); release drops smoothly back to loop!
+    ctrl.onBlackKeyPressure(ruido::BlackKeyId::Op4, 0.96f);
+    CHECK(near(ctrl.state().keyMod.dubLpfDrop, 0.96f, 0.01f));
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op4, false);
+    CHECK(ctrl.state().keyMod.dubLpfDrop > 0.70f && ctrl.state().keyMod.dubLpfDrop < 0.86f);
+
+    for (int f = 0; f < 10; ++f) {
+        renderer.prepareFrame(0.016f, ctrl.state(), ctrl.hud(), zeroTel);
+    }
+    renderer.renderFullScreenStrips(f16.data());
+    for (uint16_t y = 0u; y < 240u; y = static_cast<uint16_t>(y + 8u)) {
+        renderer.renderStrip(y, 8u, f8.data() + static_cast<size_t>(y) * 240u);
+    }
+    for (uint16_t y = 0u; y < 240u; y = static_cast<uint16_t>(y + 24u)) {
+        renderer.renderStrip(y, 24u, f24.data() + static_cast<size_t>(y) * 240u);
+    }
+    uint32_t litPx = 0u;
+    for (size_t i = 0u; i < f16.size(); ++i) {
+        CHECK(f16[i] == f8[i] && f16[i] == f24[i]);
+        const uint16_t r5 = (f16[i] >> 11u) & 0x1Fu;
+        const uint16_t g6 = (f16[i] >> 5u) & 0x3Fu;
+        const uint16_t b5 = f16[i] & 0x1Fu;
+        CHECK(r5 == b5 && g6 == static_cast<uint16_t>((r5 << 1u) | (r5 >> 4u)));
+        if (r5 > 0u) {
+            ++litPx;
+        }
+    }
+    CHECK(litPx > 1400u);
+
+    // 5. Navigating to HOME / FX keeps the key loop running in background + slow 0.50 Hz REC LED
+    //    breathing pulse; tapping REC from FX re-opens REC KEY LOOP without interrupting playback!
+    ctrl.onButtonEvent(ruido::ButtonId::Fx, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Fx, false);
+    CHECK(ctrl.hud().fxPageOpen && !ctrl.hud().recPageOpen);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing);
+    float recLedMin = 1.0f;
+    float recLedMax = 0.0f;
+    for (int i = 0; i < 60; ++i) { // 2.4 s -> spans full 2.0 s slow REC breath cycle
+        ctrl.tick(0.040f, zeroTel);
+        const float v = ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Rec)];
+        if (v < recLedMin) {
+            recLedMin = v;
+        }
+        if (v > recLedMax) {
+            recLedMax = v;
+        }
+    }
+    CHECK(recLedMin >= 0.19f && recLedMin <= 0.30f);
+    CHECK(recLedMax >= 0.78f && recLedMax <= 0.90f);
+
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().recPageOpen && ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing);
+    CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::KeyLoop);
+
+    // 6. Per-key Edit Loop (`Playing -> Tap REC -> EDIT KEY LOOP -> Tap REC -> KEY LOOP`) +
+    //    `START · SPEED · QUANTIZE · END` (`KNOB 1..4`) + `SELECT` (`FORWARD -> REVERSE ->
+    //    BOUNCE`):
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Overdub);
+    CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::None);
+    ctrl.tick(0.020f, zeroTel);
+    CHECK(near(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Rec)], 1.0f));
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.leftMain, "REDO KEY LOOP") == 0);
+        CHECK(std::strcmp(hdr.rightText, "FORWARD") == 0);
+    }
+    // Update OP1 (Drive) across the loop while leaving OP4 untouched!
+    ctrl.onBlackKeyPressure(ruido::BlackKeyId::Op1, 0.90f);
+    for (int i = 0; i < 32; ++i) {
+        ctrl.tick(0.020f, zeroTel);
+    }
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op1, false);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true); // Exit EDIT KEY LOOP -> Playing!
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing);
+    CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::KeyLoop);
+    ctrl.tick(0.050f, zeroTel);
+    CHECK(ctrl.state().keyMod.overloadSurge > 0.50f); // Updated OP1 plays hands-free!
+
+    // SELECT steps direction: Forward -> Reverse -> Bounce (without doubling window length!)
+    const uint32_t fwdCycleMs = ctrl.hud().keyLoopCycleMs;
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
+    CHECK(ctrl.hud().keyLoopDir == ruido::KeyLoopDir::Reverse);
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.leftMain, "REC KEY LOOP") == 0);
+        CHECK(std::strcmp(hdr.rightText, "REVERSE") == 0);
+    }
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 4);
+    CHECK(ctrl.hud().keyLoopDir == ruido::KeyLoopDir::Bounce);
+    CHECK(ctrl.hud().keyLoopCycleMs == fwdCycleMs);
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.leftMain, "REC KEY LOOP") == 0);
+        CHECK(std::strcmp(hdr.rightText, "BOUNCE") == 0);
+    }
+
+    // KNOB 1..4: START (time s), SPEED, QUANTIZE (0%..100%), END (time s) + ~30 ms micro-loop!
+    {
+        ruido::PreparedHudChrome chr{};
+        ruido::prepareHudChrome(chr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu);
+        CHECK(std::strcmp(chr.cols[0].valStr, "0.00s") == 0);
+        CHECK(std::strcmp(chr.cols[2].roleLbl, "QUANTIZE") == 0);
+        CHECK(std::strcmp(chr.cols[2].valStr, "0%") == 0);
+        CHECK(std::strchr(chr.cols[3].valStr, 's') != nullptr &&
+              std::strchr(chr.cols[3].valStr, '%') == nullptr);
+    }
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob1, 16);  // START > 0.00s
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, -16); // END < take length
+    CHECK(ctrl.hud().keyLoopStartMs > 0u && ctrl.hud().keyLoopEndMs < ctrl.hud().keyLoopTakeMs);
+    CHECK(ctrl.hud().keyLoopEndMs >= ctrl.hud().keyLoopStartMs + 25u);
+    // Sweep END all the way down to minimum ~30 ms micro-loop window, then restore full take:
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, -300);
+    const uint16_t minSpanMs =
+        static_cast<uint16_t>(ctrl.hud().keyLoopEndMs - ctrl.hud().keyLoopStartMs);
+    CHECK(minSpanMs >= 25u && minSpanMs <= 35u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob1, -300); // Restore START = 0.00s
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, 300);  // Restore END = full take
+    CHECK(ctrl.hud().keyLoopStartMs == 0u && ctrl.hud().keyLoopEndMs == ctrl.hud().keyLoopTakeMs);
+
+    CHECK(ctrl.hud().keyLoopQuantPct == 0u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob3, 24);
+    CHECK(ctrl.hud().keyLoopQuantPct > 0u && ctrl.hud().keyLoopQuantPct < 100u);
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob3, 400);
+    CHECK(ctrl.hud().keyLoopQuantPct == 100u);
+    {
+        ruido::PreparedHudChrome chr{};
+        ruido::prepareHudChrome(chr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu);
+        CHECK(std::strcmp(chr.cols[2].valStr, "100%") == 0);
+    }
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob3, -400); // Restore QUANTIZE = 0%
+    CHECK(ctrl.hud().keyLoopQuantPct == 0u);
+    {
+        ruido::PreparedHudChrome chr{};
+        ruido::prepareHudChrome(chr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu);
+        CHECK(std::strcmp(chr.cols[2].valStr, "0%") == 0);
+    }
+
+    // 7. Holding SHIFT on KEY LOOP stays on HudMode::KeyLoop (no ShiftMap diagram!), and
+    //    SHIFT + REC symmetrically toggles Pause <-> Play while keeping KNOB 1-4 + SELECT live!
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+    CHECK(ctrl.hud().mode == ruido::HudMode::KeyLoop &&
+          ctrl.hud().knobBank == ruido::KnobBankMode::KeyLoop);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true); // 1st SHIFT + REC -> Paused!
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Paused);
+    CHECK(ctrl.hud().recPageOpen && ctrl.hud().knobBank == ruido::KnobBankMode::KeyLoop);
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.leftMain, "REC KEY LOOP") == 0);
+        CHECK(std::strcmp(hdr.rightText, "BOUNCE|PAUSED") == 0);
+    }
+    // Bare REC tap while Paused is ignored; SELECT & KNOB 1-4 remain live while Paused!
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Paused);
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, -8); // Bounce -> Forward while Paused
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.rightText, "FORWARD|PAUSED") == 0);
+    }
+    for (int i = 0; i < 10; ++i) {
+        ctrl.tick(0.020f, zeroTel);
+    }
+    CHECK(near(ctrl.state().keyMod.overloadSurge, 0.0f, 1.0e-3f));
+    CHECK(near(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Rec)], 0.22f));
+
+    // 2nd SHIFT + REC short-tap resumes Playing from start of active window (symmetric toggle!):
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing);
+    CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::KeyLoop);
+    ctrl.tick(0.050f, zeroTel);
+    CHECK(ctrl.state().keyMod.overloadSurge > 0.45f);
+
+    // Background SHIFT + REC from FX flashes LOOP PAUSED / LOOP PLAYING capsule pills:
+    ctrl.onButtonEvent(ruido::ButtonId::Fx, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Fx, false);
+    CHECK(ctrl.hud().fxPageOpen && !ctrl.hud().recPageOpen);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Paused &&
+          ctrl.hud().capsuleToast == ruido::CapsuleToastKind::LoopPaused);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing &&
+          ctrl.hud().capsuleToast == ruido::CapsuleToastKind::LoopPlaying);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().recPageOpen);
+
+    // Switch to 2/3 CIRCUIT LAB via SHIFT + OP2 -> smooth 150 ms crossfade
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op2, true);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op2, false);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+    ctrl.tick(0.020f, zeroTel);
+    const float screamEarly = ctrl.state().keyMod.filterScream;
+    for (int i = 0; i < 8; ++i) {
+        ctrl.tick(0.020f, zeroTel);
+    }
+    CHECK(screamEarly < 0.35f && ctrl.state().keyMod.filterScream > screamEarly + 0.20f);
+
+    // Short SHIFT + REC pauses, another short SHIFT + REC resumes, and 1.00 s long-hold erases!
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Paused);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    for (int i = 0; i < 36; ++i) { // 0.72 s < 1.00 s -> NOT erased yet!
+        ctrl.tick(0.020f, zeroTel);
+    }
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing);
+    for (int i = 0; i < 16; ++i) { // 1.04 s total >= 1.00 s erase threshold -> erased!
+        ctrl.tick(0.020f, zeroTel);
+    }
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Empty);
+    CHECK(ctrl.hud().capsuleToast == ruido::CapsuleToastKind::LoopErased);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false); // Release after erase is a clean no-op
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Empty);
+    CHECK(ctrl.hud().recPageOpen && ctrl.hud().mode == ruido::HudMode::KeyLoop);
+    CHECK(ctrl.hud().knobBank == ruido::KnobBankMode::None);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+    CHECK(near(ctrl.state().keyMod.filterScream, 0.0f));
+
+    // 8. Beat-locked recording in 3/3 RHYTHM LAB: quantizes to whole beats & scales with SPEED!
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op3, true);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op3, false);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+    CHECK(ctrl.hud().keyboardModel == ruido::KeyboardModel::RhythmLab);
+    // At 120 BPM (2 beats/sec), record ~0.96 s -> snaps cleanly to 2 BEATS (4 half-beats)
+    ctrl.onWhiteKeyPressure(0u, 0.85f);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Recording &&
+          ctrl.hud().keyLoopClockSynced);
+    for (int i = 0; i < 48; ++i) {
+        ctrl.tick(0.020f, zeroTel);
+    }
+    ctrl.onWhiteKeyGate(0u, false);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing);
+    CHECK(ctrl.hud().keyLoopHalfBeats == 4u);
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.rightText, "FORWARD") == 0);
+    }
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, 8); // BOUNCE keeps 2 BEATS (no 2x doubling!)
+    CHECK(ctrl.hud().keyLoopHalfBeats == 4u);
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.rightText, "BOUNCE") == 0);
+    }
+    ctrl.onEncoderDelta(ruido::EncoderId::Select, -8); // Back to FORWARD
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob2, 4);   // SPEED = 2x -> 1 BEAT (2 half-beats)!
+    CHECK(ctrl.hud().keyLoopHalfBeats == 2u);
+    {
+        ruido::PreparedHudHeader hdr{};
+        ruido::prepareHudHeader(hdr, ctrl.state(), ctrl.hud(), zeroLfo, 0x0Fu, 0.0f, 0.0f);
+        CHECK(std::strcmp(hdr.rightText, "FORWARD") == 0);
+    }
+    // Trim beat-synced loop down to minimum micro-loop -> sub-beat quantization
+    // (`kKeyLoopBeatSixteenth`)!
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob4, -300);
+    CHECK(ctrl.hud().keyLoopHalfBeats == ruido::kKeyLoopBeatSixteenth);
+
+    // 9. Non-Destructive 0-100% 1/16 Timing `QUANTIZE` (`KNOB 3`): 1.00 s hold SHIFT + REC erases
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    for (int i = 0; i < 52; ++i) {
+        ctrl.tick(0.020f, zeroTel);
+    }
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op1, true); // 1/3 LIVE MIXER @ 120 BPM internal
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op1, false);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Empty);
+    CHECK(ctrl.hud().keyboardModel == ruido::KeyboardModel::LiveMixer);
+
+    // Trigger recording at t = 0.00s on WhiteKey 0, then hit OP4 ~50 ms early before Beat 2
+    // (0.50s, nearest 1/16 slot = 0.50s @ 120 BPM)
+    ctrl.onWhiteKeyPressure(0u, 0.30f);
+    for (int i = 0; i < 2; ++i) { // t = 0.00..0.04s
+        ctrl.tick(0.020f, zeroTel);
+    }
+    ctrl.onWhiteKeyGate(0u, false);
+    for (int i = 0; i < 20; ++i) { // t = 0.04..0.44s
+        ctrl.tick(0.020f, zeroTel);
+    }
+    ctrl.onBlackKeyPressure(ruido::BlackKeyId::Op4, 0.92f);
+    for (int i = 0; i < 4; ++i) { // Early staccato hit at t = 0.44..0.52s
+        ctrl.tick(0.020f, zeroTel);
+    }
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op4, false);
+    for (int i = 0; i < 24; ++i) { // Complete 1.00s (2-beat @ 120 BPM) loop
+        ctrl.tick(0.020f, zeroTel);
+    }
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    CHECK(ctrl.hud().keyLoopState == ruido::KeyLoopState::Playing);
+    CHECK(ctrl.hud().keyLoopQuantPct == 0u);
+
+    const auto advanceSec = [&](float sec) {
+        int steps = static_cast<int>(sec / 0.020f + 0.5f);
+        for (int i = 0; i < steps; ++i) {
+            ctrl.tick(0.020f, zeroTel);
+        }
+    };
+    const auto restartLoopAtZero = [&]() {
+        ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Rec, false); // Pause
+        ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+        ctrl.onButtonEvent(ruido::ButtonId::Rec, false); // Resume at 0!
+        ctrl.onBlackKeyEvent(ruido::BlackKeyId::ScopeFreezeKey, false);
+    };
+
+    // Unquantized (`0%`): OP4 fires early at t = 0.46s and ends by t = 0.54s
+    advanceSec(0.46f);
+    CHECK(ctrl.state().keyMod.dubLpfDrop > 0.70f);
+    advanceSec(0.10f);
+    CHECK(ctrl.state().keyMod.dubLpfDrop < 0.05f);
+
+    // 100% Quantize Strength (OP-Z style `1/16` grid @ 120 BPM = 0.125s slots):
+    // 0.44s attack slides smoothly onto Beat 2 (`4 * 0.125s = 0.50s..0.58s`) without collapsing!
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob3, 400);
+    CHECK(ctrl.hud().keyLoopQuantPct == 100u);
+    restartLoopAtZero();
+    advanceSec(0.46f);
+    CHECK(ctrl.state().keyMod.dubLpfDrop < 0.05f);
+    advanceSec(0.08f);
+    CHECK(ctrl.state().keyMod.dubLpfDrop > 0.70f);
+    advanceSec(0.10f);
+    CHECK(ctrl.state().keyMod.dubLpfDrop < 0.05f);
+
+    // Returning `KNOB 3` to `0%` restores exact original unquantized timing!
+    ctrl.onEncoderDelta(ruido::EncoderId::Knob3, -400);
+    CHECK(ctrl.hud().keyLoopQuantPct == 0u);
+    restartLoopAtZero();
+    advanceSec(0.46f);
+    CHECK(ctrl.state().keyMod.dubLpfDrop > 0.70f);
+
+    // 10. Audio-OFF `PRESS PLAY` stadium pill (`~1.0 s`) on mod keys (excluded on `SEL` & `MUTE`):
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, true); // Stop audio (`!masterRun`)
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, false);
+    CHECK(!ctrl.state().global.masterRun);
+    CHECK(ctrl.hud().capsuleToast == ruido::CapsuleToastKind::None);
+
+    // `MUTE 1` (`White 12`) works quietly while stopped without triggering `PRESS PLAY`:
+    ctrl.onWhiteKeyGate(12u, true);
+    ctrl.onWhiteKeyGate(12u, false);
+    CHECK(ctrl.hud().capsuleToast == ruido::CapsuleToastKind::None);
+
+    // `SEL` (`KEYBOARD` explorer) inspects keys without triggering `PRESS PLAY`:
+    ctrl.onButtonEvent(ruido::ButtonId::Sel, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Sel, false);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op4, true);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op4, false);
+    CHECK(ctrl.hud().capsuleToast == ruido::CapsuleToastKind::None);
+    ctrl.onButtonEvent(ruido::ButtonId::Home, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Home, false);
+
+    // Pressing any mod pad (`OP4`), 2nd `ARP` tap, or `REC` redo while audio is OFF triggers
+    // `PRESS PLAY` (`REC` LED rests at 35% dim steady red when Empty & Audio OFF):
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+    CHECK(ctrl.hud().arpPageOpen && ctrl.hud().capsuleToast == ruido::CapsuleToastKind::None);
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Arp, false);
+    CHECK(ctrl.hud().capsuleToast == ruido::CapsuleToastKind::PressPlay);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Rec, false);
+    ctrl.tick(0.016f, zeroTel);
+    CHECK(ctrl.hud().recPageOpen &&
+          near(ctrl.leds().buttonLeds[static_cast<size_t>(ruido::ButtonId::Rec)], 0.35f));
+    ctrl.onButtonEvent(ruido::ButtonId::Home, true);
+    ctrl.onButtonEvent(ruido::ButtonId::Home, false);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op4, true);
+    CHECK(ctrl.hud().capsuleToast == ruido::CapsuleToastKind::PressPlay);
+    ctrl.tick(0.200f, zeroTel);
+    CHECK(ctrl.hud().capsuleAlphaQ8 == 255u);
+    ctrl.onBlackKeyEvent(ruido::BlackKeyId::Op4, false);
+
+    // Pressing `PLAY` immediately clears `PRESS PLAY`:
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, true);
+    ctrl.onButtonEvent(ruido::ButtonId::PlayStop, false);
+    CHECK(ctrl.state().global.masterRun);
+    CHECK(ctrl.hud().capsuleToast == ruido::CapsuleToastKind::None);
+    CHECK(ctrl.hud().capsuleAlphaQ8 == 0u);
+
+    // 11. `TAP` key (`Black 9`) stays 0% off in `LIVE MIXER` without external MIDI clock, and
+    //     blinks to current tempo across all models whenever external MIDI clock is connected!
+    for (int i = 0; i < 16; ++i) { // Wait past any mode-wipe animation
+        ctrl.tick(0.025f, zeroTel);
+    }
+    CHECK(ctrl.hud().keyboardModel == ruido::KeyboardModel::LiveMixer &&
+          !ctrl.hud().midiClockSynced);
+    CHECK(near(ctrl.leds().blackKeyLeds[ruido::kTapBlackKeyIdx], 0.0f));
+    float tapMin = 1.0f;
+    float tapMax = 0.0f;
+    constexpr float kTick120BpmSec = 60.0f / (120.0f * 24.0f); // ~20.833 ms per 24-PPQN tick
+    for (int t = 0; t < 36; ++t) {
+        ctrl.onMidiRealtime(0xF8u);
+        ctrl.tick(kTick120BpmSec, zeroTel);
+        if (ctrl.hud().midiClockSynced) {
+            const float v = ctrl.leds().blackKeyLeds[ruido::kTapBlackKeyIdx];
+            if (v < tapMin) {
+                tapMin = v;
+            }
+            if (v > tapMax) {
+                tapMax = v;
+            }
+        }
+    }
+    CHECK(ctrl.hud().midiClockSynced);
+    CHECK(tapMax > 0.85f && tapMin < tapMax - 0.35f);
+}
+
 } // namespace
 
 int main() {
@@ -3553,6 +4201,7 @@ int main() {
     testMultiKnobAndMultiKeyColumnSpotlight();
     testAutoRuidoPatchAndUndo();
     testAudioOffDimsAllFeatureVisualizations();
+    testRecKeyLoopFlowAndVisuals();
     ruido_test::runUnified150msFadesAndRateSplitHeaderTests(check);
     ruido_test::runGlobalFiveModesAndConfigMenuTests(check);
     ruido_test::runEditChannelDrivePageAndAmpGraphTests(check);

@@ -11,7 +11,7 @@ const wasmPath = new URL('../platforms/sim/web/ruido.wasm', import.meta.url);
 const bytes = fs.readFileSync(wasmPath);
 // Unlinked `-O3 -c` Wasm object includes `.linking` + `.reloc.*` sections (FM-1 `.fwsc` < 600 KiB
 // XIP ceiling is enforced separately in `platforms/fm1/build_fm1.py`).
-assert.ok(bytes.length > 4096 && bytes.length < 864000, `Unexpected wasm size: ${bytes.length}`);
+assert.ok(bytes.length > 4096 && bytes.length < 920000, `Unexpected wasm size: ${bytes.length}`);
 
 const mod = await WebAssembly.compile(bytes);
 const imports = WebAssembly.Module.imports(mod);
@@ -324,7 +324,11 @@ assert.ok(Math.abs(f32[ledsIdx + 27 + 6] - 1.0) < 1e-4); // EDIT LED === 100% on
 ex.wasm_ui_encoder(6, -30);               // Pan Osc 4 inward
 assert.ok(f32[summaryIdx + 26] < 0.65);
 
-// 3rd EDIT tap -> wraps to LEVEL for HudAmpGraph RGBA neutrality check!
+// 3rd EDIT tap -> closes to Scope; 4th EDIT tap -> opens 1/2 EDIT LEVELS for HudAmpGraph RGBA neutrality check!
+ex.wasm_ui_button(6, 1);
+ex.wasm_ui_button(6, 0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.EDIT_PAGE_OPEN], 0.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.PAN_PAGE_OPEN], 0.0);
 ex.wasm_ui_button(6, 1);
 ex.wasm_ui_button(6, 0);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.EDIT_PAGE_OPEN], 1.0);
@@ -633,13 +637,13 @@ assert.equal(f32[summaryIdx + WASM_SUMMARY.MASTER_RUN], 0.0);
 ex.wasm_ui_midi_realtime(0xFA, 7.1); // Start in RUN/STOP mode resumes masterRun
 ex.wasm_ui_tick_and_render(0.02);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MASTER_RUN], 1.0);
-// Open SEQ, restore OMNI, select POLY HOCKET (4) via SELECT, render 4-track monitor, then restore OFF
+// Open SEQ, restore OMNI, select POLY HOCKET (2) & CLOCK ONLY (5) via SELECT, then restore CHORD GATE (0)
 ex.wasm_ui_button(11, 1);
 ex.wasm_ui_button(11, 0);
 ex.wasm_ui_encoder(4, -12); // KNOB 2 (CH) -> OMNI
-assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 0.0);
-ex.wasm_ui_encoder(0, 16);  // SELECT -> POLY HOCKET (4)
-assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 4.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 0.0); // Default: CHORD GATE (0)
+ex.wasm_ui_encoder(0, 8);   // SELECT +2 detents -> POLY HOCKET (2)
+assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 2.0);
 ex.wasm_ui_midi_message(0x90, 69, 100); // A4 Note On -> triggers voice 0 cleanly
 assert.equal(ex.wasm_ui_consume_dirty(), 1);
 ex.wasm_ui_tick_and_render(0.05);
@@ -649,7 +653,9 @@ for (let i = 0; i < seqRgba.length; i += 4) {
   assert.equal(seqRgba[i + 1], seqRgba[i + 2]);
 }
 ex.wasm_ui_midi_message(0x80, 69, 0);   // A4 Note Off
-ex.wasm_ui_encoder(0, -16); // Restore MIDI Note Mode -> OFF
+ex.wasm_ui_encoder(0, 12);  // SELECT +3 detents -> CLOCK ONLY (5)
+assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 5.0);
+ex.wasm_ui_encoder(0, -20); // Restore MIDI Note Mode -> CHORD GATE (0)
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_NOTE_MODE], 0.0);
 ex.wasm_ui_encoder(6, -8);  // KNOB 4 (TRANS): RUN -> OFF
 ex.wasm_ui_button(11, 1);
@@ -667,8 +673,8 @@ assert.ok(Math.abs(f32[ledsIdx + 27 + 12] - 1.0) < 1e-4);
 assert.ok(Math.abs(f32[ledsIdx + 41] - 0.0) < 1e-4);
 
 // Idle SELECT (encoder 0) steps OSCILLOSCOPE timebase (keeping bottom strip hidden), while
-// unconnected switches ENV/REC (buttons 4, 13) come up to the exact 15% steady glow of assigned
-// buttons and fade back to 0% dark in 120 ms without waking HUD text:
+// unconnected switch ENV (button 4) comes up to the exact 15% steady glow of assigned
+// buttons and fades back to 0% dark in 120 ms without waking HUD text:
 ex.wasm_ui_button(8, 1); // HOME -> clear latched AudioOutput HUD
 ex.wasm_ui_button(8, 0);
 for (let i = 0; i < 6; i++) {
@@ -702,21 +708,41 @@ ex.wasm_ui_encoder(1, 48); // PRESETS +12 detents -> skips deleted SCENE 2 & cen
 ex.wasm_ui_tick_and_render(0.06);
 assert.ok(f32[summaryIdx + WASM_SUMMARY.VOICE_BASE] < 58.0 && f32[summaryIdx + WASM_SUMMARY.VOICE_BASE] > 52.0);
 
-// Automatic Ruido Patch (`ARP`, button 10) lightweight screen + scoped `SHIFT + ARP` Undo
+// Automatic Ruido Patch (`ARP`, button 10) lightweight screen + scoped `SHIFT + ARP` Undo:
+// disabled while audio is stopped, active once PLAY/STOP (button 12) turns audio ON!
 for (let i = 0; i < 10; i++) {
   ex.wasm_ui_tick_and_render(0.06);
 }
 const v0BeforeArp = f32[summaryIdx + WASM_SUMMARY.VOICE_BASE];
+const voicesBeforeArp = Array.from(
+  f32.subarray(summaryIdx + WASM_SUMMARY.VOICE_BASE, summaryIdx + WASM_SUMMARY.VOICE_BASE + 16)
+);
 assert.ok(Math.abs(f32[ledsIdx + 27 + 10] - 0.15) < 1e-4);
 ex.wasm_ui_button(10, 1); // 1st ARP tap opens AUTO RUIDO PATCH without altering sound
 ex.wasm_ui_button(10, 0);
-ex.wasm_ui_tick_and_render(0.20);
-assert.equal(f32[summaryIdx + WASM_SUMMARY.VOICE_BASE], v0BeforeArp);
+ex.wasm_ui_tick_and_render(0.10);
+ex.wasm_ui_button(10, 1); // 2nd ARP tap while audio is OFF -> disabled (no randomization!)
+ex.wasm_ui_button(10, 0);
+assert.deepEqual(
+  Array.from(
+    f32.subarray(summaryIdx + WASM_SUMMARY.VOICE_BASE, summaryIdx + WASM_SUMMARY.VOICE_BASE + 16)
+  ),
+  voicesBeforeArp
+);
+ex.wasm_ui_button(12, 1); // PLAY/STOP -> AUDIO OUTPUT ON
+ex.wasm_ui_button(12, 0);
+ex.wasm_ui_tick_and_render(0.10);
 assert.ok(Math.abs(f32[ledsIdx + 27 + 10] - 1.0) < 1e-4);
 ex.wasm_ui_consume_dirty();
-ex.wasm_ui_button(10, 1); // 2nd ARP tap generates random patch #1
+ex.wasm_ui_button(10, 1); // ARP tap with audio ON -> generates random patch #1!
 ex.wasm_ui_button(10, 0);
 assert.equal(ex.wasm_ui_consume_dirty(), 1);
+assert.notDeepEqual(
+  Array.from(
+    f32.subarray(summaryIdx + WASM_SUMMARY.VOICE_BASE, summaryIdx + WASM_SUMMARY.VOICE_BASE + 16)
+  ),
+  voicesBeforeArp
+);
 ex.wasm_ui_tick_and_render(0.20);
 assert.ok(Math.abs(f32[ledsIdx + 27 + 10] - 1.0) < 1e-4);
 ex.wasm_ui_black_key(10, 1); // Hold SHIFT inside flow
@@ -730,6 +756,55 @@ ex.wasm_ui_button(8, 1); // HOME exits AUTO RUIDO PATCH flow
 ex.wasm_ui_button(8, 0);
 ex.wasm_ui_tick_and_render(0.20);
 assert.ok(Math.abs(f32[ledsIdx + 27 + 10] - 0.15) < 1e-4);
+
+// REC KEY LOOP (`REC`, button 13): audio is already ON; 1st tap opens READY screen, key
+// touch starts recording (100% Red LED), 2nd tap starts looping, and SHIFT + REC pauses -> clears:
+ex.wasm_ui_tick_and_render(0.05);
+assert.ok(Math.abs(f32[ledsIdx + 27 + 13]) < 1e-4);
+ex.wasm_ui_button(13, 1); // Open REC KEY LOOP (READY)
+ex.wasm_ui_button(13, 0);
+ex.wasm_ui_tick_and_render(0.05);
+assert.ok(f32[ledsIdx + 27 + 13] >= 0.24);
+ex.wasm_ui_black_pressure(3, 0.85); // Squeeze OP4 LOW PASS -> starts Recording!
+for (let i = 0; i < 16; i++) {
+  ex.wasm_ui_tick_and_render(0.02);
+}
+assert.ok(Math.abs(f32[ledsIdx + 27 + 13] - 1.0) < 1e-4);
+ex.wasm_ui_black_key(3, 0);
+for (let i = 0; i < 10; i++) {
+  ex.wasm_ui_tick_and_render(0.02);
+}
+ex.wasm_ui_button(13, 1); // Finish capture -> KEY LOOP Playing (KnobBankMode::KeyLoop = 10)!
+ex.wasm_ui_button(13, 0);
+ex.wasm_ui_tick_and_render(0.06);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.KNOB_BANK], 10.0);
+assert.ok(f32[ledsIdx + 27 + 13] >= 0.27 && f32[ledsIdx + 27 + 13] <= 0.95);
+ex.wasm_ui_encoder(0, 8); // SELECT -> BOUNCE
+ex.wasm_ui_encoder(3, 12); // KNOB 1 -> START
+ex.wasm_ui_encoder(6, -12); // KNOB 4 -> END
+ex.wasm_ui_tick_and_render(0.04);
+ex.wasm_ui_button(13, 1); // Tap REC while Playing -> EDIT KEY LOOP (KnobBankMode::None = 8, 100% Red LED)!
+ex.wasm_ui_button(13, 0);
+ex.wasm_ui_tick_and_render(0.04);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.KNOB_BANK], 8.0);
+assert.ok(Math.abs(f32[ledsIdx + 27 + 13] - 1.0) < 1e-4);
+ex.wasm_ui_black_key(10, 1); // Hold SHIFT -> stays on REDO KEY LOOP!
+ex.wasm_ui_button(13, 1);    // 1st SHIFT + REC tap -> Pause (KnobBankMode::KeyLoop = 10 stays live)!
+ex.wasm_ui_button(13, 0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.KNOB_BANK], 10.0);
+ex.wasm_ui_button(13, 1);    // 2nd SHIFT + REC tap -> Resume Playing (KnobBankMode::KeyLoop = 10)!
+ex.wasm_ui_button(13, 0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.KNOB_BANK], 10.0);
+ex.wasm_ui_button(13, 1);    // Hold SHIFT + REC >= 1.00 s -> Erase!
+for (let i = 0; i < 52; i++) {
+  ex.wasm_ui_tick_and_render(0.02);
+}
+ex.wasm_ui_button(13, 0);
+ex.wasm_ui_black_key(10, 0);
+ex.wasm_ui_button(8, 1);     // HOME -> exit back to scope
+ex.wasm_ui_button(8, 0);
+ex.wasm_ui_tick_and_render(0.20);
+assert.ok(Math.abs(f32[ledsIdx + 27 + 13]) < 1e-4);
 
 console.log(
   `[PASS] Wasm V8 verification (${(bytes.length / 1024).toFixed(1)} KB wasm, ${shades.size} neutral B&W shades).`

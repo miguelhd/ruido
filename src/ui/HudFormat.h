@@ -2,6 +2,8 @@
 
 #include "core/Config.h"
 #include "core/DspMath.h"
+#include "ui/FontSansAA.h"
+#include "ui/MonoCanvas.h"
 
 #include <array>
 #include <cstddef>
@@ -239,6 +241,109 @@ inline void formatDecayMs(char* buf, size_t cap, float sec) noexcept {
     const auto ms = static_cast<uint32_t>(clamped * 1000.0f + 0.5f);
     const size_t p = appendUInt(buf, 0u, cap, ms);
     appendStr(buf, p, cap, "ms");
+}
+
+// Format `KNOB 2` (`SPEED`) on `REC KEY LOOP` (`0.25x..4.0x` free-time, `/4..4x` beat-synced).
+inline void formatKeyLoopSpeed(char* buf, size_t cap, bool clockSynced, uint8_t speedU8) noexcept {
+    if (clockSynced) {
+        const char* gridLbl = (speedU8 <= 30u)    ? "/4"
+                              : (speedU8 <= 90u)  ? "/2"
+                              : (speedU8 <= 150u) ? "1x"
+                              : (speedU8 <= 210u) ? "2x"
+                                                  : "4x";
+        appendStr(buf, 0u, cap, gridLbl);
+        return;
+    }
+    const float oct = (static_cast<float>(speedU8) - 120.0f) * (1.0f / 60.0f);
+    const float mul = fastExp2(clampf(oct, -2.0f, 2.0f));
+    if (mul >= 0.995f) {
+        formatMultiplierX(buf, cap, mul);
+        return;
+    }
+    const auto centi = static_cast<uint32_t>(clampf(mul, 0.25f, 0.99f) * 100.0f + 0.5f);
+    size_t p = appendStr(buf, 0u, cap, "0.");
+    if ((centi % 10u) == 0u) {
+        p = appendUInt(buf, p, cap, centi / 10u);
+    } else {
+        p = appendUInt(buf, p, cap, centi / 10u);
+        p = appendUInt(buf, p, cap, centi % 10u);
+    }
+    appendStr(buf, p, cap, "x");
+}
+
+// Format `KNOB 1` (`START`) / `KNOB 4` (`END`) time position along the recorded take
+// (`0.00s..20.00s`).
+inline void formatKeyLoopPointSec(char* buf, size_t cap, uint16_t timeMs) noexcept {
+    const uint32_t clampedMs = (timeMs > 20000u) ? 20000u : static_cast<uint32_t>(timeMs);
+    const uint32_t centi = (clampedMs + 5u) / 10u;
+    size_t p = appendUInt(buf, 0u, cap, centi / 100u);
+    p = appendStr(buf, p, cap, ".");
+    p = appendUInt(buf, p, cap, (centi / 10u) % 10u);
+    p = appendUInt(buf, p, cap, centi % 10u);
+    appendStr(buf, p, cap, "s");
+}
+
+// Format top-bar title & right status for `HudMode::KeyLoop` (`REC KEY LOOP` / `REDO KEY LOOP`).
+inline void formatKeyLoopHeader(bool masterRun, const HudState& hud, char* leftMain, size_t leftCap,
+                                char* rightText, size_t rightCap) noexcept {
+    const char* title =
+        (hud.keyLoopState == KeyLoopState::Overdub) ? "REDO KEY LOOP" : "REC KEY LOOP";
+    appendStr(leftMain, 0u, leftCap, title);
+    if (hud.keyLoopState == KeyLoopState::Empty) {
+        appendStr(rightText, 0u, rightCap, masterRun ? "READY" : "AUDIO OFF");
+        return;
+    }
+    if (hud.keyLoopState == KeyLoopState::Paused) {
+        const char* dirTag = (hud.keyLoopDir == KeyLoopDir::Reverse)  ? "REVERSE|PAUSED"
+                             : (hud.keyLoopDir == KeyLoopDir::Bounce) ? "BOUNCE|PAUSED"
+                                                                      : "FORWARD|PAUSED";
+        appendStr(rightText, 0u, rightCap, dirTag);
+        return;
+    }
+    if (hud.keyLoopState == KeyLoopState::Playing || hud.keyLoopState == KeyLoopState::Overdub) {
+        if (!masterRun) {
+            appendStr(rightText, 0u, rightCap, "AUDIO OFF");
+            return;
+        }
+        const char* dirStr = (hud.keyLoopDir == KeyLoopDir::Reverse)  ? "REVERSE"
+                             : (hud.keyLoopDir == KeyLoopDir::Bounce) ? "BOUNCE"
+                                                                      : "FORWARD";
+        appendStr(rightText, 0u, rightCap, dirStr);
+        return;
+    }
+    const uint32_t tenths = (hud.keyLoopCycleMs + 50u) / 100u;
+    size_t rp = appendUInt(rightText, 0u, rightCap, tenths / 10u);
+    rp = appendStr(rightText, rp, rightCap, ".");
+    rp = appendUInt(rightText, rp, rightCap, tenths % 10u);
+    appendStr(rightText, rp, rightCap, "s");
+}
+
+// Render top-right `kFontSansSmall` header text with uniform native `tracking = 0`, splitting
+// `"LEFT|RIGHT"` around a steady optical middle-dot bead (`y = 13.0f`).
+inline void drawHeaderSmallRightOrSplit(const MonoStripCanvas& dstCv,
+                                        const char* rightText) noexcept {
+    int sepIdx = -1;
+    for (int i = 0; rightText[i] != '\0'; ++i) {
+        if (rightText[i] == '|') {
+            sepIdx = i;
+            break;
+        }
+    }
+    if (sepIdx <= 0) {
+        dstCv.drawSansRight(kFontSansSmall, 230, 7, rightText, 168u, 0);
+        return;
+    }
+    char leftPart[16]{};
+    for (int i = 0; i < sepIdx && i < 15; ++i) {
+        leftPart[i] = rightText[i];
+    }
+    const char* rightPart = rightText + sepIdx + 1;
+    constexpr int kDotSlotW = 10;
+    const int rightW = measureSansText(kFontSansSmall, rightPart, 0);
+    dstCv.drawSansRight(kFontSansSmall, 230, 7, rightPart, 168u, 0);
+    dstCv.drawSansRight(kFontSansSmall, 230 - rightW - kDotSlotW, 7, leftPart, 168u, 0);
+    const float dotCx = static_cast<float>(230 - rightW) - 0.5f * static_cast<float>(kDotSlotW);
+    dstCv.drawOpticalBead(dotCx, 13.0f, 0.28f, 1.05f);
 }
 
 } // namespace ruido

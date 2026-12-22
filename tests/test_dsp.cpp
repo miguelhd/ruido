@@ -3624,6 +3624,39 @@ void testModularMidiLpgAndPitchOverlayDsp() {
     EXPECT_TRUE(releasedRms < 1.0e-4, "Released MIDI gate should settle to silence (rms=%.6f)",
                 releasedRms);
 
+    // 3b. True-to-label 120 ms TAIL decay + upward velocity MS-20 filter accent bite above panel
+    // LPF
+    {
+        ruido::EngineControlState accSt = makeRunningDefaultState();
+        accSt.voices[0].lpCutoffHz = 150.0f;
+        accSt.voices[0].lpResonance = 0.35f;
+        accSt.midi.gatedVoiceMask = 0x0Fu;
+        accSt.midi.gateHeldMask = 0x01u;
+        accSt.midi.voiceFreqHz[0] = 220.0f;
+        accSt.midi.voiceDecaySec[0] = 0.120f;
+        accSt.midi.voiceVelocity[0] = 1.0f; // Hard accent -> +2.2 oct filter pluck + drive bite
+        accSt.midi.voiceStrikeSeq[0] = 10u;
+        engine.reset();
+        engine.controlBus().publish(accSt);
+        (void)runRms(3);                          // Skip 2 ms attack ramp + FIR group delay
+        const double attackPluckRms = runRms(12); // Peak filter pluck transient (~4..22 ms)
+        (void)runRms(120);                        // Let accent transient settle to 150 Hz panel LPF
+        const double sustainBodyRms = runRms(24);
+        EXPECT_TRUE(attackPluckRms > sustainBodyRms * 1.35,
+                    "Hard-velocity MS-20 filter accent should bite above sustain LPF (atk=%.5f, "
+                    "sus=%.5f)",
+                    attackPluckRms, sustainBodyRms);
+
+        // Release 120 ms TAIL -> already down below 5% by ~125 ms (no 600 ms smear!)
+        accSt.midi.gateHeldMask = 0x00u;
+        engine.controlBus().publish(accSt);
+        (void)runRms(86); // ~125 ms
+        const double at125msRms = runRms(10);
+        EXPECT_TRUE(at125msRms < sustainBodyRms * 0.06,
+                    "120 ms TAIL should finish decaying by ~125 ms (sus=%.5f, 125ms=%.5f)",
+                    sustainBodyRms, at125msRms);
+    }
+
     // 4. Loudness parity at fixed SQ-1 velocity (64/127 ~= 0.504): CHORD DRONE vs CHORD GATE vs
     //    4-CH GATE (2 voices) vs POLY HOCKET (1 voice) vs PING 1-4 (1 voice strike)
     auto measureModeRms = [&](uint8_t gatedMask, uint8_t heldMask, uint8_t pingMask, uint8_t gainQ7,

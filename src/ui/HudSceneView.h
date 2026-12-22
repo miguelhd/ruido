@@ -3,6 +3,7 @@
 #include "core/ControlSurface.h"
 #include "core/Parameters.h"
 #include "ui/HudAutoPatchView.h"
+#include "ui/HudKeyLoopView.h"
 
 #include <array>
 #include <cstdint>
@@ -39,13 +40,19 @@ class HudSceneView {
         return HudAutoPatchView::isActive(hud);
     }
 
+    bool isKeyLoopActive(const HudState& hud) const noexcept {
+        return HudKeyLoopView::isActive(hud);
+    }
+
     bool hasResidualPhase() const noexcept {
-        return savePhase_ > 0.002f || morphPhase_ > 0.002f || autoPatch_.hasResidualPhase();
+        return savePhase_ > 0.002f || morphPhase_ > 0.002f || autoPatch_.hasResidualPhase() ||
+               keyLoop_.hasResidualPhase();
     }
 
     float savePhase() const noexcept { return savePhase_; }
     float morphPhase() const noexcept { return morphPhase_; }
     float autoPatchPhase() const noexcept { return autoPatch_.phase(); }
+    float keyLoopPhase() const noexcept { return keyLoop_.phase(); }
 
     void update(float dtClamped, const EngineControlState& control,
                 const HudState& effectiveHud) noexcept;
@@ -68,8 +75,16 @@ class HudSceneView {
                                   control, frameHud, lfoOutput, voicePeak, coProcYield);
     }
 
+    void compositeAllStrips(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
+                            uint16_t* linScratch, float hudAlpha01, float vizGain01,
+                            const EngineControlState& control, const HudState& frameHud,
+                            const LfoSignalArray& lfoOutput,
+                            const std::array<float, kNumOscillators>& voicePeak,
+                            void (*coProcYield)() noexcept = nullptr) const noexcept;
+
   private:
     HudAutoPatchView autoPatch_{};
+    HudKeyLoopView keyLoop_{};
     std::array<float, kNumSnapshots> sceneKeyGlow_{};
     float savePhase_ = 0.0f;
     float morphPhase_ = 0.0f;

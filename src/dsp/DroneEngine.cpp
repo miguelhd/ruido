@@ -62,6 +62,7 @@ RUIDO_NOINLINE void DroneEngineCore::init(EngineSharedBuses& buses, float baseSa
     prevStutterEdgeSec_ = kStutterEdgeSec;
     midiLpgEnv_.fill(0.0f);
     midiLpgPeak_.fill(0.0f);
+    midiAccentEnv_.fill(0.0f);
     midiLpgDecaySec_ = initState.midi.voiceDecaySec;
     lastMidiStrikeSeq_ = initState.midi.voiceStrikeSeq;
     midiLpgAttackMask_ = 0u;
@@ -143,6 +144,7 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
         }
     }
 
+    const uint8_t prevMidiGatedMask = midiGatedMask_;
     midiGatedMask_ = state.midi.gatedVoiceMask;
     midiGateHeldMask_ = state.midi.gateHeldMask;
     midiPingMask_ = state.midi.pingVoiceMask;
@@ -183,12 +185,19 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
 
         bool snapFreshMidiPitch = false;
         if ((midiGatedMask_ & vBit) != 0u) {
+            if (!snapImmediate && ((prevMidiGatedMask & vBit) == 0u) &&
+                ((midiGateHeldMask_ & vBit) == 0u) && state.global.masterRun) {
+                // Clickless ~18 ms gate close when scrolling SELECT out of CHORD DRONE / CLOCK ONLY
+                midiLpgEnv_[i] = fastRecipPos(midiVoiceGain_);
+                midiLpgPeak_[i] = 0.0f;
+            }
             const float vNorm = clampf(state.midi.voiceVelocity[i], 0.0f, 1.0f);
             const float velPeak =
                 clampf(0.24f + 0.76f * (1.0f - (1.0f - vNorm) * (1.0f - vNorm)), 0.24f, 1.0f);
             if (state.midi.voiceStrikeSeq[i] != lastMidiStrikeSeq_[i]) {
                 lastMidiStrikeSeq_[i] = state.midi.voiceStrikeSeq[i];
                 midiLpgPeak_[i] = velPeak;
+                midiAccentEnv_[i] = vNorm * (0.55f + 0.45f * vNorm);
                 midiLpgAttackMask_ |= vBit;
                 if (midiLpgEnv_[i] <= 0.005f) {
                     snapFreshMidiPitch = true;
@@ -200,6 +209,7 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
             lastMidiStrikeSeq_[i] = state.midi.voiceStrikeSeq[i];
             midiLpgEnv_[i] = 0.0f;
             midiLpgPeak_[i] = 0.0f;
+            midiAccentEnv_[i] = 0.0f;
             midiLpgAttackMask_ &= static_cast<uint8_t>(~vBit);
         }
 
@@ -404,26 +414,14 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
             const uint8_t vBit = static_cast<uint8_t>(1u << i);
 
             float midiLpgMul = 1.0f;
-            if ((midiGatedMask_ & vBit) != 0u) {
-                if (!stoppedSilent) {
-                    if ((midiLpgAttackMask_ & vBit) != 0u) {
-                        const float atk = 1.0f - fastExpNeg(subDtSec * (1.0f / 0.0022f));
-                        midiLpgEnv_[i] += (midiLpgPeak_[i] - midiLpgEnv_[i]) * atk;
-                        if (midiLpgEnv_[i] >= midiLpgPeak_[i] * 0.96f) {
-                            midiLpgEnv_[i] = midiLpgPeak_[i];
-                            midiLpgAttackMask_ &= static_cast<uint8_t>(~vBit);
-                        }
-                    } else if ((midiGateHeldMask_ & vBit) != 0u && (midiPingMask_ & vBit) == 0u) {
-                        const float trk = 1.0f - fastExpNeg(subDtSec * (1.0f / 0.008f));
-                        midiLpgEnv_[i] += (midiLpgPeak_[i] - midiLpgEnv_[i]) * trk;
-                    } else if (midiLpgEnv_[i] > 0.0f) {
-                        midiLpgEnv_[i] *= fastExpNeg(subDtSec * fastRecipPos(midiLpgDecaySec_[i]));
-                        if (midiLpgEnv_[i] < 1.0e-4f) {
-                            midiLpgEnv_[i] = 0.0f;
-                        }
-                    }
-                }
+            float midiAccent = 0.0f;
+            const bool midiVoiceGated = ((midiGatedMask_ & vBit) != 0u);
+            if (midiVoiceGated) {
+                stepMidiVoiceEnvelope(subDtSec, stoppedSilent, vBit, midiGateHeldMask_,
+                                      midiPingMask_, midiLpgPeak_[i], midiLpgDecaySec_[i],
+                                      midiLpgAttackMask_, midiLpgEnv_[i], midiAccentEnv_[i]);
                 midiLpgMul = midiLpgEnv_[i];
+                midiAccent = midiAccentEnv_[i];
             }
 
             const float p = sm.pressure.nextN(stride);
@@ -475,18 +473,20 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
                 };
                 mod = applyFilterPerformanceMacros(mod, fltMacros);
             }
-            if ((midiGatedMask_ & vBit) != 0u && midiLpgMul < 0.999f && mod.lpCutoffHz > 120.0f) {
-                constexpr float kLpgFloorLog2 = cxLog2Pos(120.0f);
-                const float lpgCurve = midiLpgMul * (1.25f - 0.25f * midiLpgMul);
-                const float lpgSpanOct = fastLog2(mod.lpCutoffHz) - kLpgFloorLog2;
-                mod.lpCutoffHz = clampf(120.0f * fastExp2(lpgSpanOct * lpgCurve),
-                                        kFilterCutoffMinHz, kFilterCutoffMaxHz);
+            float midiHardBite = 0.0f;
+            if (midiVoiceGated) {
+                const bool releasing =
+                    ((midiLpgAttackMask_ & vBit) == 0u) &&
+                    (((midiGateHeldMask_ & vBit) == 0u) || ((midiPingMask_ & vBit) != 0u));
+                midiHardBite = applyMidiFilterAccent(releasing, midiLpgMul, midiLpgPeak_[i],
+                                                     midiAccent, mod.lpCutoffHz, mod.lpResonance);
             }
 
             if (surgeDrive > 0.0f) {
                 modAmp = clampf(modAmp + (1.0f - modAmp) * surgeDrive, 0.0f, 1.0f);
             }
-            const VoiceChannelGain chGain = computeVoiceChannelGain(modAmp);
+            VoiceChannelGain chGain = computeVoiceChannelGain(modAmp);
+            chGain.preDrive += 0.85f * midiHardBite;
 
 #if defined(RUIDO_TARGET_PI32V2) || defined(__Pi32__) || defined(__pi32v2__)
             const bool coeffsDirty =

@@ -57,11 +57,13 @@ void compositeFm1KeybedDiagram(const MonoStripCanvas& cv, float topY,
 
     const uint16_t liveBlackMask =
         (liveHud != nullptr)
-            ? static_cast<uint16_t>(liveHud->heldBlackMask | liveHud->latchedBlackMask)
+            ? static_cast<uint16_t>(liveHud->heldBlackMask | liveHud->latchedBlackMask |
+                                    liveHud->loopBlackMask)
             : 0u;
     const uint16_t liveWhiteMask =
         (liveHud != nullptr)
-            ? static_cast<uint16_t>(liveHud->heldWhiteMask | liveHud->latchedWhiteMask)
+            ? static_cast<uint16_t>(liveHud->heldWhiteMask | liveHud->latchedWhiteMask |
+                                    liveHud->loopWhiteMask)
             : 0u;
 
     const float bTop = topY + 6.0f;
@@ -199,7 +201,7 @@ void formatKeybedTopHeader(const HudState& hud, char* leftMain, size_t leftMainC
             appendStr(rightText, 0u, rightCap, keyboardModelTitle(hud.keyboardModel));
             return;
         }
-        if (hud.shiftFocus == ShiftFocus::Undo && hud.arpPageOpen) {
+        if (hud.shiftFocus == ShiftFocus::Undo) {
             appendStr(leftMain, 0u, leftMainCap, "AUTO RUIDO PATCH");
             if (hud.arpRollNum == 0u) {
                 appendStr(rightText, 0u, rightCap, "ORIGINAL");
@@ -207,6 +209,12 @@ void formatKeybedTopHeader(const HudState& hud, char* leftMain, size_t leftMainC
                 const size_t rp = appendStr(rightText, 0u, rightCap, "#");
                 appendUInt(rightText, rp, rightCap, static_cast<uint32_t>(hud.arpRollNum));
             }
+            return;
+        }
+        if (hud.shiftFocus == ShiftFocus::ClearLoop && isKeyLoopLoaded(hud.keyLoopState)) {
+            appendStr(leftMain, 0u, leftMainCap, "REC KEY LOOP");
+            appendStr(rightText, 0u, rightCap,
+                      (hud.keyLoopState == KeyLoopState::Paused) ? "PAUSED" : "PLAYING");
             return;
         }
         if (hud.activePunch == KeyPunchKind::SpotlightSolo) {
@@ -290,16 +298,20 @@ void HudKeybedView::update(float dtClamped, const EngineControlState& control,
     std::array<float, kNumBlackKeys> tgtBlack{};
     std::array<float, kNumWhiteKeys> tgtWhite{};
     computeKeyboardModelRestLeds(rawHud.keyboardModel, control, rawHud, tgtBlack, tgtWhite);
-    if (!rawHud.shiftHeld && rawHud.keyboardModel == KeyboardModel::RhythmLab) {
-        tgtBlack[kTapBlackKeyIdx] = computeTapTempoBeatGlow(control, rhythmPhase01);
+    if (!rawHud.shiftHeld &&
+        (rawHud.keyboardModel == KeyboardModel::RhythmLab || rawHud.midiClockSynced)) {
+        const float clkPh =
+            rawHud.midiClockSynced ? control.global.midiClockPhase01 : rhythmPhase01;
+        tgtBlack[kTapBlackKeyIdx] = computeTapTempoBeatGlow(control, clkPh, rawHud.midiClockSynced);
     }
 
-    const uint16_t activeBlack =
-        static_cast<uint16_t>(rawHud.heldBlackMask | rawHud.latchedBlackMask);
-    const uint16_t activeWhite =
-        static_cast<uint16_t>(rawHud.heldWhiteMask | rawHud.latchedWhiteMask);
+    const uint16_t activeBlack = static_cast<uint16_t>(
+        rawHud.heldBlackMask | rawHud.latchedBlackMask | rawHud.loopBlackMask);
+    const uint16_t activeWhite = static_cast<uint16_t>(
+        rawHud.heldWhiteMask | rawHud.latchedWhiteMask | rawHud.loopWhiteMask);
     for (size_t i = 0u; i < kNumBlackKeys; ++i) {
-        if (i == kTapBlackKeyIdx && rawHud.keyboardModel != KeyboardModel::RhythmLab) {
+        if (i == kTapBlackKeyIdx && rawHud.keyboardModel != KeyboardModel::RhythmLab &&
+            !rawHud.midiClockSynced) {
             continue;
         }
         if (((activeBlack >> i) & 1u) != 0u) {
@@ -400,7 +412,8 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
 
     // 3. Two-Bay Rounded-Capsule FM-1 Keybed Map (`y = 92..164`: lines for pads, dots for switches)
     const uint16_t activeBlackMask =
-        (frameHud.keyboardModel == KeyboardModel::RhythmLab) ? 0x07FFu : 0x05FFu;
+        (frameHud.keyboardModel == KeyboardModel::RhythmLab || frameHud.midiClockSynced) ? 0x07FFu
+                                                                                         : 0x05FFu;
     compositeFm1KeybedDiagram(cv, kKeybedDiagramTopY, blackGlow_, whiteGlow_, &frameHud,
                               activeBlackMask, 0xFFFFu, coProcYield);
 
@@ -434,10 +447,11 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
                                ? keyPunchGuidanceDesc(frameHud.activePunch)
                                : "";
         if (desc[0] != '\0') {
-            cv.drawSansCentered(kFontSansSmall, 120, showPressBar ? 208 : 206, desc, 195u, 0);
+            cv.drawSansCentered(kFontSansSmall, 120, showPressBar ? 208 : kKeybedFooterSingleY,
+                                desc, 195u, 0);
         } else {
-            cv.drawSansCentered(kFontSansSmall, 120, 206, "TAP SEL OR TURN SELECT TO SWITCH", 138u,
-                                0);
+            cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterSingleY,
+                                "TAP SEL OR TURN SELECT TO SWITCH", kKeybedFooterLine1Lum, 0);
         }
     }
 }

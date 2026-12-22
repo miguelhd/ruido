@@ -5,6 +5,7 @@
 #include "core/LfoMath.h"
 #include "ui/FontSansAA.h"
 #include "ui/HudFormat.h"
+#include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
 
 namespace ruido {
@@ -14,9 +15,9 @@ namespace {
 constexpr int kTrackX0 = 46;
 constexpr int kTrackX1 = 198;
 constexpr float kTrackSpanX = static_cast<float>(kTrackX1 - kTrackX0);
-constexpr int kLaneCenterY[kNumOscillators] = {58, 91, 124, 157};
-constexpr int kGridTopY = 44;
-constexpr int kGridBotY = 174;
+constexpr int kLaneCenterY[kNumOscillators] = {66, 97, 128, 159};
+constexpr int kGridTopY = 53;
+constexpr int kGridBotY = 173;
 
 inline void addLumMax(uint8_t* lumBuf, int y0, int y1, int px, int py, uint8_t val) noexcept {
     if (py < y0 || py >= y1 || px < 0 || px >= static_cast<int>(kDisplayWidth) || val == 0u) {
@@ -62,7 +63,7 @@ void HudMidiSeqView::reset() noexcept {
     lastStrikeSeq_.fill(0u);
     voiceGlow_.fill(0.0f);
     laneMidPitch_.fill(52.0f);
-    lastNoteMode_ = MidiNoteMode::Off;
+    lastNoteMode_ = MidiNoteMode::ChordGate;
     barPhase01_ = 0.0f;
     barSec_ = 2.0f;
     dtMsRem_ = 0.0f;
@@ -140,7 +141,7 @@ void HudMidiSeqView::update(float dtClamped, const EngineControlState& control, 
 
         if (hud.midiVoiceStrikeSeq[v] != lastStrikeSeq_[v]) {
             lastStrikeSeq_[v] = hud.midiVoiceStrikeSeq[v];
-            if (hud.config.midiNoteMode != MidiNoteMode::Off) {
+            if (hud.config.midiNoteMode != MidiNoteMode::ClockOnly) {
                 const uint8_t vel = hud.midiVoiceVel7[v];
                 pushBar(v, hud.midiVoiceNote[v], vel, isHeld && !isPing);
                 voiceGlow_[v] = clampf(0.35f + 0.65f * (static_cast<float>(vel) * (1.0f / 127.0f)),
@@ -189,18 +190,38 @@ void HudMidiSeqView::update(float dtClamped, const EngineControlState& control, 
 void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiAlpha8,
                                     uint8_t vizAlpha8, const EngineControlState& control,
                                     const HudState& hud, CoProcYieldFn coProcYield) const noexcept {
-    if (uiAlpha8 == 0u || y1 <= 36 || y0 >= 186) {
+    if (uiAlpha8 == 0u || y1 <= 30 || y0 >= 186) {
         return;
     }
-    const bool isOff = (hud.config.midiNoteMode == MidiNoteMode::Off);
+    const bool isClockOnly = (hud.config.midiNoteMode == MidiNoteMode::ClockOnly);
     const bool isPing = (hud.config.midiNoteMode == MidiNoteMode::PingVoices);
+    const MonoStripCanvas uiCv{lumBuf, y0, y1, uiAlpha8};
 
-    // 0. Clean empty state when no MIDI signal is present and mode is OFF
+    // 0a. Clean empty state when no MIDI signal is present (`NO SIGNAL`)
     if (!isMidiSeqActive(hud)) {
-        if (y1 > 98 && y0 < 142) {
-            const MonoStripCanvas uiCv{lumBuf, y0, y1, uiAlpha8};
-            uiCv.drawSansCentered(kFontSansMedium, 120, 104, "WAITING FOR MIDI", 172u, 0);
-            uiCv.drawSansCentered(kFontSansSmall, 120, 124, "TRS / USB  OR  SELECT", 92u, 0);
+        if (y1 > 100 && y0 < 144) {
+            uiCv.drawSansCentered(kFontSansMedium, 120, 106, "WAITING FOR MIDI", 172u, 0);
+            uiCv.drawSansCentered(kFontSansSmall, 120, 126, "CONNECT TRS OR USB MIDI", 104u, 0);
+        }
+        (void)control;
+        return;
+    }
+
+    // Second-line SELECT guidance (`y = 35`, shown only once a live MIDI signal is present)
+    if (y1 > 32 && y0 < 48) {
+        uiCv.drawSansCentered(kFontSansSmall, 120, kHudTopSubtitleY, "TURN SELECT FOR NOTE MODE",
+                              kHudTopSubtitleLum, 0);
+    }
+
+    // 0b. `CLOCK ONLY` mode: incoming MIDI notes are ignored while MIDI Clock & Run/Stop stay live
+    if (isClockOnly) {
+        if (y1 > 96 && y0 < 140) {
+            const bool clkLive = (hud.config.clockSync == ClockSyncMode::Auto);
+            const char* mainMsg =
+                (clkLive && hud.midiClockSynced) ? "CLOCK SYNC ACTIVE" : "MIDI NOTES IGNORED";
+            const char* subMsg = clkLive ? "INCOMING NOTES IGNORED" : "TURN CLOCK FOR MIDI CLOCK";
+            uiCv.drawSansCentered(kFontSansMedium, 120, 102, mainMsg, 172u, 0);
+            uiCv.drawSansCentered(kFontSansSmall, 120, 122, subMsg, 112u, 0);
         }
         (void)control;
         return;
@@ -212,27 +233,34 @@ void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiA
     const MonoStripCanvas cv{lumBuf, y0, y1, vizAlpha8};
     const float a01 = static_cast<float>(vizAlpha8) * (1.0f / 255.0f);
 
-    // 1. Beat-locked vertical hairlines (1-bar rolling window synced to incoming clock)
+    // 1. Beat-locked vertical grid + right-edge "now" entry hairline (`x = 46..198`)
     {
-        const float beatPhase = barPhase01_ * 4.0f;
-        const int curBeat = static_cast<int>(beatPhase) & 3;
-        const float beatFrac = beatPhase - static_cast<float>(static_cast<int>(beatPhase));
-        for (int b = 0; b < 4; ++b) {
-            const float ageBeats = beatFrac + static_cast<float>(b);
-            if (ageBeats > 4.0f) {
-                continue;
-            }
-            const int bx = kTrackX1 - static_cast<int>(ageBeats * (kTrackSpanX * 0.25f) + 0.5f);
-            if (bx < kTrackX0 || bx > kTrackX1) {
-                continue;
-            }
-            const bool isDownbeat = (((curBeat - b) & 3) == 0);
-            const auto gridLum = static_cast<uint8_t>((isDownbeat ? 34.0f : 18.0f) * a01 + 0.5f);
-            const int gy0 = (kGridTopY < y0) ? y0 : kGridTopY;
-            const int gy1 = (kGridBotY > y1) ? y1 : kGridBotY;
+        const int gy0 = (kGridTopY < y0) ? y0 : kGridTopY;
+        const int gy1 = (kGridBotY > y1) ? y1 : kGridBotY;
+        if (gy0 < gy1) {
+            const auto nowLum = static_cast<uint8_t>(56.0f * a01 + 0.5f);
             for (int py = gy0; py < gy1; ++py) {
-                if (isDownbeat || ((py % 5) < 2)) {
-                    addLumMax(lumBuf, y0, y1, bx, py, gridLum);
+                addLumMax(lumBuf, y0, y1, kTrackX1, py, nowLum);
+            }
+            const float beatPhase = barPhase01_ * 4.0f;
+            const int curBeat = static_cast<int>(beatPhase) & 3;
+            const float beatFrac = beatPhase - static_cast<float>(static_cast<int>(beatPhase));
+            for (int b = 0; b < 4; ++b) {
+                const float ageBeats = beatFrac + static_cast<float>(b);
+                if (ageBeats > 4.0f) {
+                    continue;
+                }
+                const int bx = kTrackX1 - static_cast<int>(ageBeats * (kTrackSpanX * 0.25f) + 0.5f);
+                if (bx < kTrackX0 || bx > kTrackX1) {
+                    continue;
+                }
+                const bool isDownbeat = (((curBeat - b) & 3) == 0);
+                const auto gridLum =
+                    static_cast<uint8_t>((isDownbeat ? 86.0f : 50.0f) * a01 + 0.5f);
+                for (int py = gy0; py < gy1; ++py) {
+                    if (isDownbeat || ((py & 3) < 2)) {
+                        addLumMax(lumBuf, y0, y1, bx, py, gridLum);
+                    }
                 }
             }
         }
@@ -255,14 +283,14 @@ void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiA
         const bool active = glow > 0.04f;
 
         // Center baseline hairline
-        const auto baseLum = static_cast<uint8_t>(26.0f * a01 + 0.5f);
-        fillRectMax(lumBuf, y0, y1, kTrackX0, cy, kTrackX1, cy + 1, baseLum);
+        const auto baseLum = static_cast<uint8_t>((active ? 64.0f : 48.0f) * a01 + 0.5f);
+        fillRectMax(lumBuf, y0, y1, kTrackX0, cy, kTrackX1 + 1, cy + 1, baseLum);
 
         // Left: Oscillator label (`OSC 1` .. `OSC 4`)
         char oscLbl[8]{};
         size_t op = appendStr(oscLbl, 0u, sizeof(oscLbl), "OSC ");
         appendUInt(oscLbl, op, sizeof(oscLbl), static_cast<uint32_t>(v + 1u));
-        const auto oscLum = static_cast<uint8_t>(active ? (145.0f + 85.0f * glow) : 78.0f);
+        const auto oscLum = static_cast<uint8_t>(active ? (145.0f + 85.0f * glow) : 92.0f);
         cv.drawSansFlushLeft(kFontSansSmall, 10, cy - 4, oscLbl, oscLum, 0);
 
         // Center: Real received MIDI Note On -> Off bars
@@ -310,15 +338,13 @@ void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiA
 
         // Right: Exact live received MIDI note readout (`C3`, `G2`, `-`)
         char noteBuf[12]{};
-        if (isOff) {
-            appendStr(noteBuf, 0u, sizeof(noteBuf), "-");
-        } else if (hud.midiVoiceNote[v] >= 0) {
+        if (hud.midiVoiceNote[v] >= 0) {
             formatMidiNoteNum(noteBuf, sizeof(noteBuf), hud.midiVoiceNote[v]);
         } else {
             appendStr(noteBuf, 0u, sizeof(noteBuf), "-");
         }
-        const auto noteLum = static_cast<uint8_t>(
-            (hud.midiVoiceNote[v] >= 0 && !isOff) ? (76.0f + 179.0f * glow) : 64.0f);
+        const auto noteLum =
+            static_cast<uint8_t>((hud.midiVoiceNote[v] >= 0) ? (84.0f + 171.0f * glow) : 76.0f);
         cv.drawSansRight(kFontSansSmall, 230, cy - 4, noteBuf, noteLum, 0);
     }
     (void)control;

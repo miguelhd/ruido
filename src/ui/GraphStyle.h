@@ -20,7 +20,7 @@ RUIDO_ALWAYS_INLINE void yieldCoProcEvery(CoProcYieldFn fn, size_t idx, size_t m
 // Canonical full-screen graph viewport & optical reference styling (shared across FILTER, PAN,
 // LEVEL, DUTY, DRIFT, and LFO so baseline position, opacity, and guide filaments never drift).
 inline constexpr float kGraphTopY = 26.0f;
-inline constexpr float kGraphBaselineY = 186.0f;
+inline constexpr float kGraphBaselineY = 183.0f;
 inline constexpr float kGraphBaselinePeakLum = 50.0f;
 inline constexpr float kGraphBaselineHalfSigma = 0.50f;
 inline constexpr float kGraphRefLinePeakLum = 22.0f;
@@ -97,7 +97,7 @@ inline float maxGraphEnv5(float a, float b, float c, float d, float e) noexcept 
     return (e > m) ? e : m;
 }
 
-// Canonical edge-to-edge unipolar graph baseline (y = 186, shared by FILTER, PAN, and LEVEL)
+// Canonical edge-to-edge unipolar graph baseline (y = 183, shared by FILTER, PAN, and LEVEL)
 inline void drawGraphBaseline(const MonoStripCanvas& cv) noexcept {
     cv.drawHorizontalFilament(0.0f, static_cast<float>(kDisplayWidth - 1u), kGraphBaselineY,
                               kGraphBaselinePeakLum, kGraphBaselineHalfSigma, false);
@@ -195,7 +195,7 @@ inline void shadeUnipolarGraphColumn(size_t colX, float yA, float yB, float zero
 }
 
 // Splat a unipolar curve spine segment with smooth baseline-toe feathering so resting stopbands
-// and distant tails never brighten the canonical y = 186 baseline filament.
+// and distant tails never brighten the canonical y = 183 baseline filament.
 inline void splatUnipolarGraphSegment(size_t colX, float yA, float yB, float weight, int y0, int y1,
                                       uint16_t* linScratch) noexcept {
     const float yTopSeg = (yA < yB) ? yA : yB;
