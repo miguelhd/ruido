@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.9.5 (`FM-1_312`) — 2026-12-21
+
+Adds the `REC` keybed pressure looper, live knob tweaking with persistent undo on `ARP`, and MIDI improvements.
+
+- **Keybed pressure looper (`REC`):** Tap `REC` and press any of the 20 pressure keys across `LIVE MIXER`, `CIRCUIT LAB`, or `RHYTHM LAB` to capture up to 20 seconds of pressure performance and loop it hands-free with live keybed LED playback. Trim start and end points, adjust speed, groove quantize, and direction (`FORWARD`, `REVERSE`, `BOUNCE`), tap `REC` while playing to update keys live, or use `SHIFT + REC` to pause, resume, or hold to erase.
+- **Direct `ARP` tweaking & persistent undo:** Turning `KNOB 1-4` or `ALGORITHM` on `AUTO RUIDO PATCH` now immediately adjusts the sound and exits the screen while keeping `SHIFT + ARP` undo available from anywhere until you load or save a Scene or reset the patch.
+- **Cleaner `ARP` audio on hardware:** Eliminated audio static and dropouts on complex generated patches.
+- **MIDI & clock improvements (`SEQ`):** `MIDI` now defaults to `CHORD GATE` with a `CLOCK ONLY` option to ignore incoming notes while staying clock-synced, a punchier note envelope, a clearer 4-track grid, and `TAP` key beat blinking across all 3 keyboards when external MIDI Clock is connected.
+
+User Guide: https://noisexrecords.com/ruido
+
+Questions, ideas, or feedback? Reach out at [ruido@noisexrecords.com](mailto:ruido@noisexrecords.com).
+
 ## v0.9.4 (`FM-1_312`) — 2026-12-16
 
 Restores full 42-LED keybed and panel feedback on `1/3 LIVE MIXER`.

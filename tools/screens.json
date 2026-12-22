@@ -361,6 +361,37 @@
         { "op": "step", "frames": 7 }
       ],
       "checks": { "min_lit_px": 2000, "max_lit_px": 50000, "pure_bw": true }
+    },
+    {
+      "id": "26-rec-key-loop",
+      "category": "keyboard",
+      "summary": "REC KEY LOOP (REC) active 20-pad pressure loop with START/END window stage markers, 1/16-note quantize grid, live playhead beacon, FORWARD direction header, and START / SPEED / QUANTIZE / END controls.",
+      "steps": [
+        { "op": "init_playing", "frames": 30 },
+        { "op": "tap", "button": "Rec" },
+        { "op": "step", "frames": 6 },
+        { "op": "black_key", "key": "Op1", "pressed": true, "pressure": 0.35 },
+        { "op": "step", "frames": 10 },
+        { "op": "black_key", "key": "Op1", "pressed": true, "pressure": 0.85 },
+        { "op": "white_key", "index": 0, "pressed": true, "pressure": 0.65 },
+        { "op": "step", "frames": 16 },
+        { "op": "black_key", "key": "Op1", "pressed": true, "pressure": 0.40 },
+        { "op": "white_key", "index": 0, "pressed": false },
+        { "op": "step", "frames": 12 },
+        { "op": "white_key", "index": 2, "pressed": true, "pressure": 0.92 },
+        { "op": "step", "frames": 18 },
+        { "op": "black_key", "key": "Op1", "pressed": false },
+        { "op": "white_key", "index": 2, "pressed": true, "pressure": 0.45 },
+        { "op": "step", "frames": 14 },
+        { "op": "white_key", "index": 2, "pressed": false },
+        { "op": "step", "frames": 10 },
+        { "op": "tap", "button": "Rec" },
+        { "op": "turn", "encoder": "Knob1", "ticks": 12 },
+        { "op": "turn", "encoder": "Knob4", "ticks": -12 },
+        { "op": "turn", "encoder": "Knob3", "ticks": 24 },
+        { "op": "step", "frames": 22 }
+      ],
+      "checks": { "min_lit_px": 2500, "max_lit_px": 30000, "pure_bw": true }
     }
   ]
 }

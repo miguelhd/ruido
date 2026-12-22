@@ -58,8 +58,8 @@ Each milestone has a strict verification gate before advancing to the next phase
 
 ---
 
-## Milestone 6: `v1.0.0` — Performance Gesture Looper (`REC`), External MIDI Pad Macros & Sign-Off
-- [x] **Performance Gesture Looper (`REC`):** Minimal, stateless `Core 0` key looper capturing and looping live pressure performance from the 20 left-bay performance pads across `LIVE MIXER`, `CIRCUIT LAB`, and `RHYTHM LAB`, with start/end windowing, groove quantization, speed/direction controls, clean `LATCH` / `SHIFT` / `PLAY-STOP` rules, and legible keybed LED playback feedback.
+## Milestone 6: `v0.9.5 – v1.0.0` — Key Loop (`REC`), External MIDI Pad Macros & Sign-Off
+- [x] **Performance Key Looper (`REC`, `v0.9.5`, `ADR-063`):** Stateless `Core 0` 20-pad `60 Hz` pressure looper (`REC KEY LOOP` / `REDO KEY LOOP`) across `LIVE MIXER`, `CIRCUIT LAB`, and `RHYTHM LAB` with touch-triggered capture, `START` / `SPEED` / `0–100%` `1/16`-note timing `QUANTIZE` / `END` sculpting, `FORWARD`/`REVERSE`/`BOUNCE` direction, live keybed LED playback, `150 ms` cross-keyboard crossfades, `SHIFT + REC` pause & `1 s` hold erase, immediate `ARP` knob tweaking with persistent checkpointed `SHIFT + ARP` undo, and `ARP` dual-core yield & LFO de-aliasing polish.
 - [ ] **External MIDI 3-Keyboard Macro Map (`PAD MACROS` + Polyphonic Aftertouch, `#2`):** Dedicated `MIDI` (`SEQ`) pad-control mode mapping all 3 keyboards (`LIVE MIXER`, `CIRCUIT LAB`, `RHYTHM LAB`), `MUTE 1–4`, and `SCENE 1–4` simultaneously across a fixed MIDI Note map driven continuously by Polyphonic Aftertouch (`0xA0`, with Channel Aftertouch / Note-On velocity fallback) for external grid controllers (e.g. Launchpad X/Pro, Push, LinnStrument), plus UI `-Oz` size optimization to stay comfortably within the `600 KB` `.fwsc` ceiling.
 - [ ] **`v1.0.0` Hardware Soak & Documentation Parity:** Long-run physical FM-1 stability check (NVS power-cycle persistence, USB-C DAW audio/MIDI, TRS MIDI, `Hold OCT-` rescue) and full User Guide (`noisexrecords.com/ruido`, including the complete 3-keyboard MIDI Note map) + repository docs alignment.
 
