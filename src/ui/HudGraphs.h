@@ -14,15 +14,15 @@
 
 namespace ruido {
 
-// Full-screen (x = 0..239 edge-to-edge, y = 26..186) MS-20 dual-filter graph & backdrop dim
+// Full-screen (x = 0..239 edge-to-edge, y = 26..183) MS-20 dual-filter graph & backdrop dim
 inline constexpr int kFilterXStart = 0;
 inline constexpr size_t kFilterSweepPts = kDisplayWidth + 1u;
 inline constexpr float kFilterLogMin = cxLog2Pos(kFilterCutoffMinHz);
 inline constexpr float kFilterLogSpan = cxLog2Pos(kFilterCutoffMaxHz) - kFilterLogMin;
 inline constexpr float kFilterYTop = kGraphTopY;
-inline constexpr float kFilterYZeroDb = 86.0f;
+inline constexpr float kFilterYZeroDb = 84.2f;
 inline constexpr float kFilterYBot = kGraphBaselineY;
-inline constexpr float kFilterDbToPx = 3.36f;
+inline constexpr float kFilterDbToPx = 3.30f;
 inline constexpr float kFilterBgDimDepth = 1.0f; // 100% BG waveform hide behind active menus
 
 inline constexpr float filterNormToScreenX(float u01) noexcept {
@@ -30,11 +30,11 @@ inline constexpr float filterNormToScreenX(float u01) noexcept {
                   static_cast<float>(kDisplayWidth - 1u));
 }
 
-// Full-screen (x = 0..239 edge-to-edge, y = 26..188) bipolar per-voice LFO visualization
+// Full-screen (x = 0..239 edge-to-edge, y = 26..185) bipolar per-voice LFO visualization
 inline constexpr float kLfoYTop = kGraphTopY;
-inline constexpr float kLfoYZero = 107.0f; // Midpoint between top header and bottom strip
-inline constexpr float kLfoYBot = 188.0f;
-inline constexpr float kLfoMaxAmpPx = 75.0f; // +-75 px (150 px peak-to-peak) excursion
+inline constexpr float kLfoYZero = 105.5f; // Midpoint between top header and bottom strip
+inline constexpr float kLfoYBot = 185.0f;
+inline constexpr float kLfoMaxAmpPx = 73.5f; // +-73.5 px (147 px peak-to-peak) excursion
 inline constexpr float kLfoLogMin = cxLog2Pos(kLfoFreqMinHz);
 inline constexpr float kLfoLogSpan = cxLog2Pos(kLfoFreqMaxHz) - kLfoLogMin;
 

@@ -153,7 +153,7 @@ void stepAndComputePanelLeds(float dtSec, const LedInputContext& ctx, LedSmoothS
     const bool nonHomePageOpen = ctx.hud.fxPageOpen || ctx.hud.selPageOpen || ctx.hud.lfoPageOpen ||
                                  ctx.hud.editPageOpen || ctx.hud.panPageOpen ||
                                  ctx.hud.configPageOpen || ctx.hud.seqPageOpen ||
-                                 ctx.hud.arpPageOpen || ctx.hud.saveArmed;
+                                 ctx.hud.arpPageOpen || ctx.hud.recPageOpen || ctx.hud.saveArmed;
     outLeds.buttonLeds[static_cast<size_t>(ButtonId::Home)] = nonHomePageOpen ? 0.15f : 1.0f;
     if (ctx.hud.saveArmed) {
         outLeds.buttonLeds[static_cast<size_t>(ButtonId::Save)] =
@@ -187,6 +187,11 @@ void stepAndComputePanelLeds(float dtSec, const LedInputContext& ctx, LedSmoothS
         outLeds.buttonLeds[static_cast<size_t>(ButtonId::Arp)] =
             clampf(0.15f + 0.85f * arpPulse01, 0.15f, 1.0f);
     }
+
+    // Red REC button (`REC KEY LOOP`): 0% when empty/closed; 2.5 Hz armed pulse when open & ready;
+    // 100% solid Red while recording; steady Red + seam flash while looping; dim Red when paused.
+    outLeds.buttonLeds[static_cast<size_t>(ButtonId::Rec)] =
+        computeKeyLoopRecLed(ctx.state.global.masterRun, ctx.hud, smooth.savePulse01);
 
     // FX button (MS-20 Dual Filter Page): 100% open, 15% parked rest, 21%..37% tertiary breathing
     // when closed (matched 1-to-1 with HOME per-osc FX modulator dots)

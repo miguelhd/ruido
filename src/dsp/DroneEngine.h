@@ -17,6 +17,62 @@
 
 namespace ruido {
 
+// Calibrated analog AR/AD VCA + upward velocity MS-20 filter accent helper for Core 1 MIDI voices.
+RUIDO_ALWAYS_INLINE void stepMidiVoiceEnvelope(float subDtSec, bool stoppedSilent, uint8_t vBit,
+                                               uint8_t gateHeldMask, uint8_t pingMask,
+                                               float peakLevel, float decaySec,
+                                               uint8_t& ioAttackMask, float& ioVcaEnv,
+                                               float& ioAccentEnv) noexcept {
+    if (stoppedSilent) {
+        return;
+    }
+    if ((ioAttackMask & vBit) != 0u) {
+        const float atk = 1.0f - fastExpNeg(subDtSec * (1.0f / 0.0014f));
+        ioVcaEnv += (peakLevel * 1.28f - ioVcaEnv) * atk;
+        if (ioVcaEnv >= peakLevel) {
+            ioVcaEnv = peakLevel;
+            ioAttackMask &= static_cast<uint8_t>(~vBit);
+        }
+    } else if ((gateHeldMask & vBit) != 0u && (pingMask & vBit) == 0u) {
+        const float trk = 1.0f - fastExpNeg(subDtSec * (1.0f / 0.008f));
+        ioVcaEnv += (peakLevel - ioVcaEnv) * trk;
+    } else if (ioVcaEnv > 0.0f) {
+        const float effDecay = (peakLevel <= 1.0e-3f) ? 0.018f : decaySec;
+        const float relTau = clampf(effDecay * 0.28f, 0.0042f, 0.45f);
+        ioVcaEnv *= fastExpNeg(subDtSec * fastRecipPos(relTau));
+        if (ioVcaEnv < 1.0e-4f) {
+            ioVcaEnv = 0.0f;
+        }
+    }
+    if (ioAccentEnv > 0.0f) {
+        const float accTau = clampf(0.016f + 0.14f * decaySec, 0.016f, 0.075f);
+        ioAccentEnv *= fastExpNeg(subDtSec * fastRecipPos(accTau));
+        if (ioAccentEnv < 1.0e-4f) {
+            ioAccentEnv = 0.0f;
+        }
+    }
+}
+
+RUIDO_ALWAYS_INLINE float applyMidiFilterAccent(bool releasing, float vcaEnv, float peakLevel,
+                                                float accentEnv, float& ioLpCutoffHz,
+                                                float& ioLpResonance) noexcept {
+    float octShift = 2.2f * accentEnv;
+    if (releasing && peakLevel > 1.0e-3f) {
+        const float rel01 = clampf(vcaEnv * fastRecipPos(peakLevel), 0.0f, 1.0f);
+        octShift -= 1.15f * (1.0f - rel01);
+    }
+    if (absf(octShift) > 1.0e-3f) {
+        ioLpCutoffHz =
+            clampf(ioLpCutoffHz * fastExp2(octShift), kFilterCutoffMinHz, kFilterCutoffMaxHz);
+    }
+    if (accentEnv > 0.40f) {
+        const float hardBite = accentEnv - 0.40f;
+        ioLpResonance = clampf(ioLpResonance + 0.14f * hardBite, 0.0f, 0.95f);
+        return hardBite;
+    }
+    return 0.0f;
+}
+
 // Hot L1-cacheable Core 1 synthesis & filtering state (~5.9 KB), decoupled from the 42.9 KB
 // shared Core 0 <-> Core 1 IPC buses (`EngineSharedBuses`) so dual-core FM-1 (`fm1_cpu1`) can
 // allocate `EngineSharedBuses` in uncached SRAM while keeping `DroneEngineCore` in Core 1 L1.
@@ -147,6 +203,7 @@ class DroneEngineCore {
     float prevStutterEdgeSec_ = -1.0f;
     std::array<float, kNumOscillators> midiLpgEnv_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, kNumOscillators> midiLpgPeak_{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, kNumOscillators> midiAccentEnv_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, kNumOscillators> midiLpgDecaySec_{0.12f, 0.12f, 0.12f, 0.12f};
     float midiVoiceGain_ = 1.0f;
     std::array<uint8_t, kNumOscillators> lastMidiStrikeSeq_{0u, 0u, 0u, 0u};

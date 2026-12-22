@@ -89,7 +89,7 @@ inline float evaluateLiveOscAmplitude(const EngineControlState& state, size_t vo
 
 // Steady-state per-oscillator sound status LED for Keys 13-16 (`MUTE 1-4` & `SHIFT + SOLO 1-4`):
 //   - `0.00f` (0% dark):    `PLAY/STOP` is OFF, `LEVEL == 0%`, muted (`MUTE`), or cut by `SOLO`.
-//   - `0.50f` (50% half):   unmuted & active, base `frequencyHz < 20.0f` (sub-audio).
+//   - `0.25f` (25% dim):    unmuted & active, base `frequencyHz < 20.0f` (sub-audio).
 //   - `0.80f` (80% bright): unmuted & active, base `frequencyHz >= 20.0f` (capped at 80% so `SHIFT`
 //                           at 100% remains unmistakably the brightest key on the right bay).
 // Never dances with LFO waves, rhythm/stutter gates, or momentary pressure bends.
@@ -108,7 +108,7 @@ inline float evaluateVoiceSoundLedSteady(const EngineControlState& state,
     if (km.soloMask != 0u && ((km.soloMask & bit) == 0u)) {
         return 0.0f;
     }
-    return (effectiveVoiceBaseHz(state, v) < 20.0f) ? 0.50f : 0.80f;
+    return (effectiveVoiceBaseHz(state, v) < 20.0f) ? 0.25f : 0.80f;
 }
 
 } // namespace ruido

@@ -33,10 +33,17 @@ void MidiNoteEngine::clearControllers() noexcept {
 }
 
 void MidiNoteEngine::reset() noexcept {
-    mode_ = MidiNoteMode::Off;
+    mode_ = MidiNoteMode::ChordGate;
     midiChannel_ = 0u;
     baseDecayCc72_ = kDefaultDecayCc72;
+    noteSessionActive_ = 0u;
     voiceStrikeSeq_.fill(0u);
+    clearNotesAndGates();
+    clearControllers();
+}
+
+void MidiNoteEngine::clearSession() noexcept {
+    noteSessionActive_ = 0u;
     clearNotesAndGates();
     clearControllers();
 }
@@ -54,7 +61,7 @@ void MidiNoteEngine::syncConfig(const GlobalConfigState& config) noexcept {
     }
     if (modeChanged || channelChanged) {
         clearNotesAndGates();
-        if (mode_ == MidiNoteMode::Off) {
+        if (mode_ == MidiNoteMode::ClockOnly) {
             clearControllers();
         }
     }
@@ -108,7 +115,7 @@ float MidiNoteEngine::cc72ToDecaySec(uint8_t value) noexcept {
 }
 
 bool MidiNoteEngine::onMidiMessage(uint8_t statusByte, uint8_t data1, uint8_t data2) noexcept {
-    if (mode_ == MidiNoteMode::Off || statusByte < 0x80u || statusByte >= 0xF0u) {
+    if (mode_ == MidiNoteMode::ClockOnly || statusByte < 0x80u || statusByte >= 0xF0u) {
         return false;
     }
     const uint8_t type = static_cast<uint8_t>(statusByte & 0xF0u);
@@ -144,6 +151,7 @@ bool MidiNoteEngine::handleNoteOn(uint8_t ch, uint8_t note, uint8_t velocity) no
         if (!resolveFourChVoice(ch, v)) {
             return false;
         }
+        noteSessionActive_ = 1u;
         const uint8_t vBit = static_cast<uint8_t>(1u << v);
         monoStacks_[v].push(noteI8);
         voiceNote_[v] = noteI8;
@@ -158,6 +166,7 @@ bool MidiNoteEngine::handleNoteOn(uint8_t ch, uint8_t note, uint8_t velocity) no
         if (!channelMatchesSingle(ch)) {
             return false;
         }
+        noteSessionActive_ = 1u;
         monoStacks_[0].push(noteI8);
         chordRootNote_ = noteI8;
         chordHasNote_ = 1u;
@@ -174,6 +183,7 @@ bool MidiNoteEngine::handleNoteOn(uint8_t ch, uint8_t note, uint8_t velocity) no
         if (!channelMatchesSingle(ch)) {
             return false;
         }
+        noteSessionActive_ = 1u;
         const uint8_t activeMask = static_cast<uint8_t>(heldMask_ | sustainedMask_);
         size_t chosen = kNumOscillators;
         for (size_t v = 0u; v < kNumOscillators; ++v) {
@@ -216,6 +226,7 @@ bool MidiNoteEngine::handleNoteOn(uint8_t ch, uint8_t note, uint8_t velocity) no
         if (!channelMatchesSingle(ch)) {
             return false;
         }
+        noteSessionActive_ = 1u;
         const size_t v = static_cast<size_t>(note & 3u);
         const uint8_t vBit = static_cast<uint8_t>(1u << v);
         voiceNote_[v] = noteI8;
@@ -225,7 +236,7 @@ bool MidiNoteEngine::handleNoteOn(uint8_t ch, uint8_t note, uint8_t velocity) no
         ++voiceStrikeSeq_[v];
         return true;
     }
-    case MidiNoteMode::Off:
+    case MidiNoteMode::ClockOnly:
     case MidiNoteMode::Count:
         break;
     }
@@ -286,7 +297,7 @@ bool MidiNoteEngine::handleNoteOff(uint8_t ch, uint8_t note) noexcept {
         return changed;
     }
     case MidiNoteMode::PingVoices:
-    case MidiNoteMode::Off:
+    case MidiNoteMode::ClockOnly:
     case MidiNoteMode::Count:
         return false;
     }
@@ -433,7 +444,7 @@ bool MidiNoteEngine::handleControlChange(uint8_t ch, uint8_t cc, uint8_t value) 
 
 void MidiNoteEngine::apply(EngineControlState& state) const noexcept {
     MidiControlState out{};
-    if (mode_ == MidiNoteMode::Off) {
+    if (mode_ == MidiNoteMode::ClockOnly) {
         state.midi = out;
         return;
     }
@@ -452,10 +463,11 @@ void MidiNoteEngine::apply(EngineControlState& state) const noexcept {
         out.voiceFilterMod[v] = static_cast<float>(fm7) * kInv127;
     }
 
+    const bool gateArmed = (noteSessionActive_ != 0u);
     switch (mode_) {
     case MidiNoteMode::FourChGate:
     case MidiNoteMode::PolyHocket: {
-        out.gatedVoiceMask = 0x0Fu;
+        out.gatedVoiceMask = gateArmed ? 0x0Fu : 0x00u;
         out.pingVoiceMask = 0x00u;
         out.voiceGainQ7 = (mode_ == MidiNoteMode::PolyHocket) ? 205u : 192u;
         out.gateHeldMask = static_cast<uint8_t>((heldMask_ | sustainedMask_) & 0x0Fu);
@@ -471,7 +483,7 @@ void MidiNoteEngine::apply(EngineControlState& state) const noexcept {
     case MidiNoteMode::ChordDrone:
     case MidiNoteMode::ChordGate: {
         const bool isGate = (mode_ == MidiNoteMode::ChordGate);
-        out.gatedVoiceMask = isGate ? 0x0Fu : 0x00u;
+        out.gatedVoiceMask = (isGate && gateArmed) ? 0x0Fu : 0x00u;
         out.pingVoiceMask = 0x00u;
         out.voiceGainQ7 = 128u;
         if (chordHasNote_ != 0u) {
@@ -490,13 +502,13 @@ void MidiNoteEngine::apply(EngineControlState& state) const noexcept {
         break;
     }
     case MidiNoteMode::PingVoices: {
-        out.gatedVoiceMask = 0x0Fu;
-        out.pingVoiceMask = 0x0Fu;
+        out.gatedVoiceMask = gateArmed ? 0x0Fu : 0x00u;
+        out.pingVoiceMask = gateArmed ? 0x0Fu : 0x00u;
         out.voiceGainQ7 = 230u;
         out.gateHeldMask = 0x00u;
         break;
     }
-    case MidiNoteMode::Off:
+    case MidiNoteMode::ClockOnly:
     case MidiNoteMode::Count:
         break;
     }
@@ -512,7 +524,7 @@ void MidiNoteEngine::fillHudNotes(
     outVel7 = voiceVel7_;
     outStrikeSeq = voiceStrikeSeq_;
     outHeldMask = 0u;
-    if (mode_ == MidiNoteMode::Off) {
+    if (mode_ == MidiNoteMode::ClockOnly) {
         return;
     }
     if (mode_ == MidiNoteMode::ChordDrone || mode_ == MidiNoteMode::ChordGate) {
@@ -527,9 +539,7 @@ void MidiNoteEngine::fillHudNotes(
                 outNotes[v] =
                     static_cast<int8_t>((rounded < 0) ? 0 : ((rounded > 127) ? 127 : rounded));
             }
-            outHeldMask = (mode_ == MidiNoteMode::ChordDrone)
-                              ? 0x0Fu
-                              : static_cast<uint8_t>((heldMask_ | sustainedMask_) & 0x0Fu);
+            outHeldMask = static_cast<uint8_t>((heldMask_ | sustainedMask_) & 0x0Fu);
         }
         return;
     }

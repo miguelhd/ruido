@@ -9,6 +9,7 @@
 #include "ui/GraphStyle.h"
 #include "ui/HudCouplingView.h"
 #include "ui/HudFormat.h"
+#include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
 #include "ui/ScopeTraceMath.h"
 
@@ -426,9 +427,9 @@ void compositeConfigSubViewStrip(const MonoStripCanvas& cv, const HudState& hud)
             isDone ? maxT : ((hud.configResetTicks > maxT) ? maxT : hud.configResetTicks);
         const float norm = static_cast<float>(clampedTicks) * (1.0f / static_cast<float>(maxT));
 
-        // 1. Native 2-Row GLOBAL CONFIG List (`y = 44, 72`, `h = 24`, inline bottom hairline)
+        // 1. Native 2-Row GLOBAL CONFIG List (`y = 45, 73`, `h = 24`, inline bottom hairline)
         for (size_t r = 0u; r < 2u; ++r) {
-            const int ry = 44 + static_cast<int>(r) * 28;
+            const int ry = 45 + static_cast<int>(r) * 28;
             const bool sel = (r == selIdx);
             if (ry + 28 >= cv.y0 - 2 && ry <= cv.y1 + 2) {
                 if (sel) {
@@ -493,11 +494,19 @@ void compositeConfigSubViewStrip(const MonoStripCanvas& cv, const HudState& hud)
             }
         }
 
-        // 3. Calm Single-Line Footer (`y = 196`, strictly above y = 210 bottom bezel band)
-        if (cv.y1 > 192 && cv.y0 < 210) {
-            cv.drawSansCentered(kFontSansSmall, 120, 196,
-                                isDone ? "APPLIED  /  CCW BACK" : "TURN ALGORITHM CW  /  CCW BACK",
-                                122u, 0);
+        // 3. Canonical 2-Line Footer (`y = 202 / 217`)
+        if (cv.y1 > 200 && cv.y0 < 234) {
+            const char* line1 =
+                isDone ? "TURN ALGORITHM LEFT TO GO BACK" : "TURN ALGORITHM RIGHT TO CONFIRM";
+            const char* line2 =
+                isDone ? "TURN SELECT TO SWITCH" : "TURN LEFT FOR BACK, SELECT TO SWITCH";
+            static_assert(
+                measureSansText(kFontSansSmall, "TURN LEFT FOR BACK, SELECT TO SWITCH", 0) <= 224,
+                "FACTORY RESET footer must fit inside 240 px width");
+            cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine1Y, line1,
+                                kKeybedFooterLine1Lum, 0);
+            cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine2Y, line2,
+                                kKeybedFooterLine2Lum, 0);
         }
         return;
     }
@@ -535,8 +544,8 @@ void HudGlobalViews::compositeGlobalConfigStrip(int y0, int y1, uint8_t* lumBuf,
     if (y1 <= 38 || y0 >= 232) {
         return;
     }
-    constexpr size_t kMaxVisibleRows = 6u;
-    constexpr int kRowStartY = 44;
+    constexpr size_t kMaxVisibleRows = 5u;
+    constexpr int kRowStartY = 45;
     constexpr int kRowPitch = 28;
 
     const size_t total = kNumGlobalConfigItems;
@@ -580,7 +589,7 @@ void HudGlobalViews::compositeGlobalConfigStrip(int y0, int y1, uint8_t* lumBuf,
         const uint8_t rowLum = selected ? 255u : 174u;
         if (selected && itemId == ConfigItemId::PressureTouch && noPressureHoldSec_ > 0.0f) {
             // An on/off key (SOLO/MUTE/FREEZE) was touched: say so plainly across the whole row.
-            cv.drawSansFlushLeft(kFontSansMedium, 16, ry + 5, "Not pressure sensitive", rowLum, 0);
+            cv.drawSansFlushLeft(kFontSansMedium, 16, ry + 5, "Not Pressure Sensitive", rowLum, 0);
         } else {
             cv.drawSansFlushLeft(kFontSansMedium, 16, ry + 5, itemLbl, rowLum, 0);
             cv.drawSansRight(kFontSansMedium, 224, ry + 5, valLbl, rowLum, 0);
@@ -606,6 +615,13 @@ void HudGlobalViews::compositeGlobalConfigStrip(int y0, int y1, uint8_t* lumBuf,
         if (coProcYield != nullptr) {
             coProcYield();
         }
+    }
+    if (y1 > 200 && y0 < 224) {
+        static_assert(measureSansText(kFontSansSmall, "SELECT FOR ROW, ALGORITHM TO EDIT", 0) <=
+                          224,
+                      "GLOBAL CONFIG footer must fit inside 240 px width");
+        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterSingleY,
+                            "SELECT FOR ROW, ALGORITHM TO EDIT", kKeybedFooterLine1Lum, 0);
     }
 }
 

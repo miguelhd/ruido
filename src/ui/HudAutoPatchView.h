@@ -5,6 +5,7 @@
 #include "core/LfoMath.h"
 #include "ui/GraphStyle.h"
 #include "ui/HudAutoPatchPrimitives.h"
+#include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
 
 #include <array>
@@ -71,13 +72,29 @@ class HudAutoPatchView {
             lastRollSeq_ = effectiveHud.arpRollSeq;
             lastRollNum_ = effectiveHud.arpRollNum;
             const arp_die::DiePose& p = arp_die::kPoses[effectiveHud.arpRollNum % 6u];
-            startPitch_ = p.pitchTurns;
-            startYaw_ = p.yawTurns;
-            startRoll_ = p.rollTurns;
-            tgtPitch_ = p.pitchTurns;
-            tgtYaw_ = p.yawTurns;
-            tgtRoll_ = p.rollTurns;
-            tumbleT_ = 1.0f;
+            if (effectiveHud.shiftFocus == ShiftFocus::Undo) {
+                const arp_die::DiePose& prev = arp_die::kPoses[(effectiveHud.arpRollNum + 1u) % 6u];
+                float dYaw = arp_die::wrapSignedTurns(p.yawTurns - prev.yawTurns);
+                while (dYaw > -0.42f) {
+                    dYaw -= 1.0f;
+                }
+                startPitch_ = prev.pitchTurns;
+                startYaw_ = prev.yawTurns;
+                startRoll_ = prev.rollTurns;
+                tgtPitch_ =
+                    prev.pitchTurns + arp_die::wrapSignedTurns(p.pitchTurns - prev.pitchTurns);
+                tgtYaw_ = prev.yawTurns + dYaw;
+                tgtRoll_ = prev.rollTurns + arp_die::wrapSignedTurns(p.rollTurns - prev.rollTurns);
+                tumbleT_ = 0.0f;
+            } else {
+                startPitch_ = p.pitchTurns;
+                startYaw_ = p.yawTurns;
+                startRoll_ = p.rollTurns;
+                tgtPitch_ = p.pitchTurns;
+                tgtYaw_ = p.yawTurns;
+                tgtRoll_ = p.rollTurns;
+                tumbleT_ = 1.0f;
+            }
         } else if (active && effectiveHud.arpRollSeq != lastRollSeq_) {
             const arp_die::DiePose& p = arp_die::kPoses[effectiveHud.arpRollNum % 6u];
             const float ease = arp_die::easeOutQuad(tumbleT_);
@@ -88,7 +105,8 @@ class HudAutoPatchView {
                 arp_die::wrapSignedTurns(startRoll_ + ease * (tgtRoll_ - startRoll_) +
                                          arp_die::rollArcOffset(tumbleT_, startYaw_, tgtYaw_));
 
-            const bool isUndo = (effectiveHud.arpRollNum < lastRollNum_);
+            const bool isUndo = (effectiveHud.shiftFocus == ShiftFocus::Undo) ||
+                                (effectiveHud.arpRollNum < lastRollNum_);
             lastRollSeq_ = effectiveHud.arpRollSeq;
             lastRollNum_ = effectiveHud.arpRollNum;
 
@@ -151,7 +169,10 @@ class HudAutoPatchView {
         if (effVizAlpha8 >= 2u) {
             // 1. Ambient CRT smoke aura behind/around die
             if (y1 > 24 && y0 < 184) {
-                arp_die::drawAmbientSmokeAura(vizCanvas, pulse01);
+                arp_die::drawAmbientSmokeAura(vizCanvas, pulse01, coProcYield);
+                if (coProcYield != nullptr) {
+                    coProcYield();
+                }
             }
 
             // 2. Soft atmospheric facets + continuous photon filaments + rounded corners
@@ -205,6 +226,9 @@ class HudAutoPatchView {
                     std::memset(linScratch, 0,
                                 static_cast<size_t>(stripHeight) * kDisplayWidth *
                                     sizeof(uint16_t));
+                    if (coProcYield != nullptr) {
+                        coProcYield();
+                    }
 
                     if (tumbleT_ < 0.995f && tumbleT_ > 0.02f) {
                         const float fadeWindow =
@@ -213,10 +237,13 @@ class HudAutoPatchView {
                         if (fadeWindow > 0.02f) {
                             drawTrailEdgesAt(y0, y1, linScratch,
                                              clampf(tumbleT_ - 0.14f, 0.0f, 1.0f),
-                                             46.0f * fadeWindow * alphaScale);
+                                             46.0f * fadeWindow * alphaScale, coProcYield);
+                            if (coProcYield != nullptr) {
+                                coProcYield();
+                            }
                             drawTrailEdgesAt(y0, y1, linScratch,
                                              clampf(tumbleT_ - 0.07f, 0.0f, 1.0f),
-                                             94.0f * fadeWindow * alphaScale);
+                                             94.0f * fadeWindow * alphaScale, coProcYield);
                         }
                     }
                     if (coProcYield != nullptr) {
@@ -251,7 +278,7 @@ class HudAutoPatchView {
                         if (vis > vertMaxVis[edge.b]) {
                             vertMaxVis[edge.b] = vis;
                         }
-                        if (coProcYield != nullptr && e == 14u) {
+                        if (coProcYield != nullptr && (e & 7u) == 7u) {
                             coProcYield();
                         }
                     }
@@ -274,6 +301,12 @@ class HudAutoPatchView {
                         }
                         arp_die::splatRoundedCorner(y0, y1, linScratch, rx, ry, vEnergy * 0.86f,
                                                     0.14f * vertMaxVis[i]);
+                        if (coProcYield != nullptr && i == 5u) {
+                            coProcYield();
+                        }
+                    }
+                    if (coProcYield != nullptr) {
+                        coProcYield();
                     }
 
                     screenBlendLinearStrip(stripHeight, 26u, 214u, linScratch, lumBuf, coProcYield);
@@ -286,21 +319,26 @@ class HudAutoPatchView {
 
         // 4. Scoped bottom action legend
         if (y1 > 200 && y0 < 234) {
+            const char* primaryLine = control.global.masterRun ? "TAP ARP FOR A NEW RANDOM SOUND"
+                                                               : "PRESS PLAY TO START AUDIO";
             if (frameHud.arpUndoCount > 0u) {
-                uiCanvas.drawSansCentered(kFontSansSmall, static_cast<int>(kDisplayWidth / 2u), 202,
-                                          "TAP ARP FOR A NEW RANDOM SOUND", 148u, 0);
-                uiCanvas.drawSansCentered(kFontSansSmall, static_cast<int>(kDisplayWidth / 2u), 217,
-                                          "HOLD SHIFT + ARP TO UNDO", 122u, 0);
+                uiCanvas.drawSansCentered(kFontSansSmall, static_cast<int>(kDisplayWidth / 2u),
+                                          kKeybedFooterLine1Y, primaryLine, kKeybedFooterLine1Lum,
+                                          0);
+                uiCanvas.drawSansCentered(kFontSansSmall, static_cast<int>(kDisplayWidth / 2u),
+                                          kKeybedFooterLine2Y, "SHIFT + ARP TO UNDO",
+                                          kKeybedFooterLine2Lum, 0);
             } else {
-                uiCanvas.drawSansCentered(kFontSansSmall, static_cast<int>(kDisplayWidth / 2u), 206,
-                                          "TAP ARP FOR A NEW RANDOM SOUND", 148u, 0);
+                uiCanvas.drawSansCentered(kFontSansSmall, static_cast<int>(kDisplayWidth / 2u),
+                                          kKeybedFooterSingleY, primaryLine, kKeybedFooterLine1Lum,
+                                          0);
             }
         }
     }
 
   private:
-    void drawTrailEdgesAt(int y0, int y1, uint16_t* linScratch, float tParam,
-                          float energy) const noexcept {
+    void drawTrailEdgesAt(int y0, int y1, uint16_t* linScratch, float tParam, float energy,
+                          void (*coProcYield)() noexcept = nullptr) const noexcept {
         if (energy <= 0.5f) {
             return;
         }
@@ -325,6 +363,9 @@ class HudAutoPatchView {
             if (faceFront[edge.faceA] != faceFront[edge.faceB]) {
                 arp_die::splatPhotonEdge(y0, y1, linScratch, pts[edge.a].sx, pts[edge.a].sy,
                                          pts[edge.b].sx, pts[edge.b].sy, energy, 0.14f);
+            }
+            if (coProcYield != nullptr && e == 14u) {
+                coProcYield();
             }
         }
     }

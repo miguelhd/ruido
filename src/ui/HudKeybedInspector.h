@@ -587,6 +587,23 @@ inline void compositeCapsuleToastStrip(const MonoStripCanvas& cv, CapsuleToastKi
     case CapsuleToastKind::Coarse:
         mainTxt = "COARSE";
         break;
+    case CapsuleToastKind::PressPlay:
+        mainTxt = "PRESS PLAY";
+        break;
+    case CapsuleToastKind::LoopErased:
+        mainTxt = "LOOP ERASED";
+        break;
+    case CapsuleToastKind::LoopPaused:
+        mainTxt = "LOOP";
+        subTxt = " PAUSED";
+        mainGray = 168u;
+        subGray = 122u;
+        borderGray = 82u;
+        break;
+    case CapsuleToastKind::LoopPlaying:
+        mainTxt = "LOOP";
+        subTxt = " PLAYING";
+        break;
     case CapsuleToastKind::None:
     default:
         return;

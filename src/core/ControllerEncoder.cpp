@@ -171,6 +171,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             const auto nextModel = static_cast<KeyboardModel>(nextIdx);
             if (nextModel != keyboard_.model()) {
                 keyboard_.setModel(nextModel);
+                looper_.onKeyboardModelChanged();
                 settingsDirty_ = true;
                 snapshots_.cancelMomentaryIfActive(state_);
                 snapshots_.syncHud(hud_);
@@ -190,10 +191,14 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             return;
         }
         if (encoder == EncoderId::Presets) {
+            if (hud_.arpPageOpen) {
+                closeAutoPatchPage();
+            }
             hud_.lastEncoder = EncoderId::Presets;
             hud_.snapshotToast = SnapshotToastKind::None;
             const uint8_t prevSlot = snapshots_.activeSlot();
             if (snapshots_.morphByEncoder(ticks, rate, state_)) {
+                clearAutoPatchHistory();
                 if (snapshots_.activeSlot() != prevSlot) {
                     settingsDirty_ = true;
                 }
@@ -219,9 +224,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             handleConfigEncoder(encoder, ticks, rate);
             return;
         }
-        if (hud_.arpPageOpen) {
-            exitAutoPatchFlow();
-        }
+        checkpointAutoPatchBeforeManualEdit();
         if (hud_.selPageOpen) {
             ++hud_.selWakeSeq;
         }
@@ -252,7 +255,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
                 stepClampedDetent(curMode, kMaxSaveMode, ticks, rate, selectTickAccum_);
             hud_.savePageMode = static_cast<SavePageMode>(nextMode);
             hud_.knobBank = KnobBankMode::None;
-            if (keyboard_.anyKeyHeld()) {
+            if (keyboard_.anyKeyHeld() || looper_.hasLoop()) {
                 keyboard_.evaluate(state_, hud_);
             }
             latchSwitchHud(HudMode::SaveArmed, ButtonId::Save);
@@ -269,7 +272,11 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             handleConfigEncoder(encoder, ticks, rate);
             return;
         }
+
         if (hud_.seqPageOpen) {
+            if (!isMidiSeqActive(hud_)) {
+                return;
+            }
             const int32_t maxMode = static_cast<int32_t>(kNumMidiNoteModes) - 1;
             const int32_t curMode = static_cast<int32_t>(hud_.config.midiNoteMode);
             const int32_t nextMode =
@@ -277,6 +284,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             if (nextMode != curMode) {
                 hud_.config.midiNoteMode = static_cast<MidiNoteMode>(nextMode);
                 settingsDirty_ = true;
+                midiNotes_.armGateSession();
                 midiNotes_.syncConfig(hud_.config);
                 publishState();
             }
@@ -314,10 +322,19 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             const bool toPan = (nextPage > 0);
             hud_.editPageOpen = !toPan;
             hud_.panPageOpen = toPan;
-            editRememberPan_ = toPan;
             targetTickAccum_ = 0;
             hud_.knobBank = toPan ? KnobBankMode::Panning : KnobBankMode::Amplitude;
             latchSwitchHud(toPan ? HudMode::Panning : HudMode::Amplitude, ButtonId::Edit);
+            return;
+        }
+        if (hud_.recPageOpen) {
+            if ((looper_.state() == KeyLoopState::Playing ||
+                 looper_.state() == KeyLoopState::Paused) &&
+                looper_.stepDirection(ticks, rate, selectTickAccum_)) {
+                looper_.syncHud(hud_);
+            }
+            hud_.knobBank = baseKnobBank();
+            latchSwitchHud(HudMode::KeyLoop, ButtonId::Rec);
             return;
         }
         if (hud_.arpPageOpen) {
@@ -338,7 +355,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             exitConfigSubView();
         }
         if (hud_.arpPageOpen) {
-            exitAutoPatchFlow();
+            closeAutoPatchPage();
         }
         if (hud_.selPageOpen) {
             ++hud_.selWakeSeq;
@@ -355,11 +372,12 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
 
         const uint8_t prevSlot = snapshots_.activeSlot();
         if (snapshots_.morphByEncoder(ticks, rate, state_)) {
+            clearAutoPatchHistory();
             if (snapshots_.activeSlot() != prevSlot) {
                 settingsDirty_ = true;
             }
             livePatchDirty_ = true;
-            if (keyboard_.anyKeyHeld()) {
+            if (keyboard_.anyKeyHeld() || looper_.hasLoop()) {
                 keyboard_.evaluate(state_, hud_);
             }
             publishState();
@@ -376,18 +394,19 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         return;
     }
     const uint8_t kIdx = static_cast<uint8_t>(knobIdx);
-    if (hud_.arpPageOpen) {
-        exitAutoPatchFlow();
+    if (hud_.configPageOpen || hud_.selPageOpen || hud_.saveArmed) {
+        return;
     }
-    if (hud_.configSubView != ConfigSubView::List) {
-        exitConfigSubView();
-    }
-    if (hud_.saveArmed) {
-        hud_.saveArmed = false;
-        hud_.savePageMode = SavePageMode::Store;
-        if (latchedHudMode_ == HudMode::SaveArmed) {
-            setLatchedPage(HudMode::None, ButtonId::Count);
+
+    if (hud_.recPageOpen) {
+        if (looper_.state() != KeyLoopState::Playing && looper_.state() != KeyLoopState::Paused) {
+            return;
         }
+        if (looper_.adjustKnob(kIdx, ticks, rate)) {
+            looper_.syncHud(hud_);
+        }
+        latchKnobEdit(KnobBankMode::KeyLoop, HudMode::KeyLoop, kIdx, hud_.focusedVoice);
+        return;
     }
 
     if (hud_.seqPageOpen) {
@@ -407,6 +426,9 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             cfgChanged = (hud_.config.midiLpgDecayCc72 != nextCc);
             hud_.config.midiLpgDecayCc72 = nextCc;
         } else if (kIdx == 1u) {
+            if (!midiNotes_.isActive()) {
+                return;
+            }
             const int32_t cur = static_cast<int32_t>(hud_.config.midiChannel);
             const int32_t next = stepClampedDetent(cur, 16, ticks, rate, seqKnobTickAccum_[1]);
             cfgChanged = (next != cur);
@@ -434,11 +456,13 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
 
     bool reevalKeyboard = false;
     if (hud_.fxPageOpen) {
+        checkpointAutoPatchBeforeManualEdit();
         const size_t vIdx = static_cast<size_t>(hud_.fxVoiceFocus & 3u);
         applyVoiceFilterKnobDelta(state_.voices[vIdx], kIdx, ticks, rate);
         latchKnobEdit(KnobBankMode::VoiceFilter, HudMode::VoiceFilter, kIdx,
                       static_cast<uint8_t>(vIdx));
     } else if (hud_.lfoPageOpen) {
+        checkpointAutoPatchBeforeManualEdit();
         const uint8_t slotFocus = static_cast<uint8_t>(hud_.lfoVoiceFocus & 7u);
         const size_t vIdx = lfoFocusVoice(slotFocus);
         applyVoiceLfoKnobDelta(state_.voices[vIdx], lfoFocusSub(slotFocus), kIdx, ticks, rate,
@@ -448,32 +472,30 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         if (state_.global.monoCollapse) {
             return;
         }
+        checkpointAutoPatchBeforeManualEdit();
         state_.voices[kIdx].pan = adjustLinear01(state_.voices[kIdx].pan, ticks, rate, -1.0f, 1.0f);
         latchKnobEdit(KnobBankMode::Panning, HudMode::Panning, kIdx, kIdx);
     } else if (hud_.editPageOpen) {
         if (keyboard_.isLatchMuted(kIdx)) {
             if (ticks > 0) {
+                checkpointAutoPatchBeforeManualEdit();
                 keyboard_.unmuteLatchedVoice(kIdx);
                 state_.voices[kIdx].muted = false;
                 state_.voices[kIdx].amplitude = adjustLinear01(0.0f, ticks, rate, 0.0f, 1.0f);
                 reevalKeyboard = true;
             }
         } else {
+            checkpointAutoPatchBeforeManualEdit();
             applyVoiceLevelKnobDelta(state_.voices[kIdx], ticks, rate);
         }
         latchKnobEdit(KnobBankMode::Amplitude, HudMode::Amplitude, kIdx, kIdx);
     } else if (hud_.freqPageOpen) {
+        checkpointAutoPatchBeforeManualEdit();
         applyHomeKnobDelta(hud_.homeTarget, state_.voices[kIdx], ticks, rate, freqTickAccum_[kIdx]);
         latchKnobEdit(knobBankForHomeTarget(hud_.homeTarget), hudModeForHomeTarget(hud_.homeTarget),
                       kIdx, kIdx);
-    } else if (hud_.selPageOpen || hud_.configPageOpen) {
-        if (hud_.selPageOpen) {
-            ++hud_.selWakeSeq;
-        }
-        adjustVoiceFrequency(state_.voices[kIdx], ticks, rate, freqTickAccum_[kIdx]);
-        hud_.knobBank = KnobBankMode::None;
-        triggerHud(HudMode::VoiceFrequency, kIdx, kIdx);
     } else {
+        checkpointAutoPatchBeforeManualEdit();
         adjustVoiceFrequency(state_.voices[kIdx], ticks, rate, freqTickAccum_[kIdx]);
         hud_.knobBank = KnobBankMode::Frequency;
         triggerHud(HudMode::VoiceFrequency, kIdx, kIdx);
@@ -482,7 +504,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
     snapshots_.notifyManualEdit(state_);
     livePatchDirty_ = true;
     snapshots_.syncHud(hud_);
-    if (reevalKeyboard || keyboard_.anyKeyHeld()) {
+    if (reevalKeyboard || keyboard_.anyKeyHeld() || looper_.hasLoop()) {
         keyboard_.evaluate(state_, hud_);
     }
     publishState();

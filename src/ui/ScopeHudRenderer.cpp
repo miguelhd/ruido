@@ -85,15 +85,17 @@ uint32_t ScopeHudRenderer::computeFrameBgKeepQ8() const noexcept {
     float homeDim01 = 0.0f;
     float seqBackdrop01 = 0.0f;
     float autoPatchDim01 = 0.0f;
+    float keyLoopDim01 = 0.0f;
     (void)resolveSubViewAlpha(globalViews_.configPhase(), hudAlpha01, cfgBackdrop01);
     (void)resolveSubViewAlpha(keybedView_.shiftPhase(), hudAlpha01, shiftBackdrop01);
     (void)resolveSubViewAlpha(ampGraph_.translucentPhase(), hudAlpha01, homeDim01);
     (void)resolveSubViewAlpha(midiSeqView_.phase(), hudAlpha01, seqBackdrop01);
     (void)resolveSubViewAlpha(sceneView_.autoPatchPhase(), hudAlpha01, autoPatchDim01);
-    const float keep01 = (1.0f - kFilterBgDimDepth * bgDim01) * (1.0f - cfgBackdrop01) *
-                         (1.0f - shiftBackdrop01) * (1.0f - seqBackdrop01) *
-                         (1.0f - 0.83f * autoPatchDim01) * (1.0f - kHomeSubBgDimDepth * homeDim01) *
-                         computeAudioVizGain(audioRunPhase_) * scopeVis;
+    (void)resolveSubViewAlpha(sceneView_.keyLoopPhase(), hudAlpha01, keyLoopDim01);
+    const float keep01 =
+        (1.0f - kFilterBgDimDepth * bgDim01) * (1.0f - cfgBackdrop01) * (1.0f - shiftBackdrop01) *
+        (1.0f - seqBackdrop01) * (1.0f - 0.83f * autoPatchDim01) * (1.0f - keyLoopDim01) *
+        (1.0f - kHomeSubBgDimDepth * homeDim01) * computeAudioVizGain(audioRunPhase_) * scopeVis;
     return static_cast<uint32_t>(keep01 * 256.0f + 0.5f);
 }
 
@@ -315,6 +317,18 @@ void ScopeHudRenderer::prepareFrame(float dtSec, const EngineControlState& contr
         effectiveHud.capsuleAlphaQ8 = hud.capsuleAlphaQ8;
         effectiveHud.arpUndoCount = hud.arpUndoCount;
         effectiveHud.arpPulseQ8 = hud.arpPulseQ8;
+        effectiveHud.keyLoopState = hud.keyLoopState;
+        effectiveHud.keyLoopDir = hud.keyLoopDir;
+        effectiveHud.keyLoopPhaseQ8 = hud.keyLoopPhaseQ8;
+        effectiveHud.keyLoopPulseQ8 = hud.keyLoopPulseQ8;
+        effectiveHud.keyLoopCycleMs = hud.keyLoopCycleMs;
+        effectiveHud.keyLoopTakeMs = hud.keyLoopTakeMs;
+        effectiveHud.keyLoopStartMs = hud.keyLoopStartMs;
+        effectiveHud.keyLoopEndMs = hud.keyLoopEndMs;
+        effectiveHud.keyLoopQuantPct = hud.keyLoopQuantPct;
+        effectiveHud.keyLoopSpeedU8 = hud.keyLoopSpeedU8;
+        effectiveHud.loopBlackMask = hud.loopBlackMask;
+        effectiveHud.loopWhiteMask = hud.loopWhiteMask;
         if (releaseLatchHud_.mode != HudMode::KnobRate) {
             effectiveHud.rateHoldActive = hud.rateHoldActive;
             effectiveHud.knobRate = hud.knobRate;
@@ -325,6 +339,9 @@ void ScopeHudRenderer::prepareFrame(float dtSec, const EngineControlState& contr
     frameHud_ = effectiveHud;
     renderedOpacityLevel_ = clampf(effectiveHud.opacity, 0.0f, 1.0f);
     prevRawHud_ = hud;
+    if (control.global.masterRun && !hud.scopeFrozen) {
+        frameRhythmPhase_ = telemetry.rhythmPhase.load(std::memory_order_relaxed);
+    }
 
     const bool snapGauges = !hudGaugesPrimed_;
     const bool wantFine = effectiveHud.rateHoldActive && (effectiveHud.knobRate == KnobRate::Fine);
@@ -344,7 +361,8 @@ void ScopeHudRenderer::prepareFrame(float dtSec, const EngineControlState& contr
     }
     if (frameHud_.opacity > 0.001f && frameHud_.mode != HudMode::None) {
         prepareHudHeader(preparedHeader_, frameControl_, frameHud_, frameLfoOutput_,
-                         frameStutterGateMask_, fineOverlayPhase_, coarseOverlayPhase_);
+                         frameStutterGateMask_, fineOverlayPhase_, coarseOverlayPhase_,
+                         frameRhythmPhase_);
         if (preparedHeader_.showSceneDots) {
             const bool snapScene = snapGauges || !wasShowingSceneDots_;
             wasShowingSceneDots_ = true;
@@ -406,7 +424,7 @@ void ScopeHudRenderer::prepareFrame(float dtSec, const EngineControlState& contr
         globalViews_.anyActiveTarget(hud) || HudAmpGraph::isLevelViewActive(hud) ||
         keybedView_.isActive(hud) || keybedView_.isShiftActive(hud) || midiSeqView_.isActive(hud) ||
         sceneView_.isSaveActive(hud) || sceneView_.isPresetSceneActive(hud) ||
-        sceneView_.isAutoPatchActive(hud);
+        sceneView_.isAutoPatchActive(hud) || sceneView_.isKeyLoopActive(hud);
     HudState graphsRawHud = hud;
     if (HudGlobalViews::isRailCouplingActive(hud)) {
         graphsRawHud.knobBank = KnobBankMode::None;
@@ -572,11 +590,6 @@ void ScopeHudRenderer::compositeHudStrip(uint16_t yStart, uint16_t stripHeight, 
     const uint8_t keybedAlpha8 = resolveSubViewAlpha(keybedView_.phase(), hudAlpha01, dummy01);
     const uint8_t shiftAlpha8 = resolveSubViewAlpha(keybedView_.shiftPhase(), hudAlpha01, dummy01);
     const uint8_t seqAlpha8 = resolveSubViewAlpha(midiSeqView_.phase(), hudAlpha01, dummy01);
-    const uint8_t saveAlpha8 = resolveSubViewAlpha(sceneView_.savePhase(), hudAlpha01, dummy01);
-    const uint8_t presetSceneAlpha8 =
-        resolveSubViewAlpha(sceneView_.morphPhase(), hudAlpha01, dummy01);
-    const uint8_t autoPatchAlpha8 =
-        resolveSubViewAlpha(sceneView_.autoPatchPhase(), hudAlpha01, dummy01);
     const bool showBotStrip = (frameHud_.knobBank != KnobBankMode::None) ||
                               HudGlobalViews::isRailCouplingActive(frameHud_);
 
@@ -653,29 +666,9 @@ void ScopeHudRenderer::compositeHudStrip(uint16_t yStart, uint16_t stripHeight, 
             coProcYield();
         }
     }
-    if (sceneView_.isSaveActive(frameHud_)) {
-        if (presetSceneAlpha8 > 0u) {
-            sceneView_.compositePresetSceneStrip(y0, y1, lumBuf, presetSceneAlpha8, frameHud_,
-                                                 coProcYield);
-        }
-        if (saveAlpha8 > 0u) {
-            sceneView_.compositeSaveStrip(y0, y1, lumBuf, saveAlpha8, frameHud_, coProcYield);
-        }
-    } else {
-        if (saveAlpha8 > 0u) {
-            sceneView_.compositeSaveStrip(y0, y1, lumBuf, saveAlpha8, frameHud_, coProcYield);
-        }
-        if (presetSceneAlpha8 > 0u) {
-            sceneView_.compositePresetSceneStrip(y0, y1, lumBuf, presetSceneAlpha8, frameHud_,
-                                                 coProcYield);
-        }
-    }
-    if (autoPatchAlpha8 > 0u) {
-        sceneView_.compositeAutoPatchStrip(y0, y1, stripHeight, lumBuf, linScratch, autoPatchAlpha8,
-                                           scaleAlpha8(autoPatchAlpha8, vizGain01), frameControl_,
-                                           frameHud_, frameLfoOutput_, frameVoicePeak_,
-                                           coProcYield);
-    }
+    sceneView_.compositeAllStrips(y0, y1, stripHeight, lumBuf, linScratch, hudAlpha01, vizGain01,
+                                  frameControl_, frameHud_, frameLfoOutput_, frameVoicePeak_,
+                                  coProcYield);
     if (coProcYield != nullptr) {
         coProcYield();
     }

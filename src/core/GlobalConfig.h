@@ -30,19 +30,19 @@ enum class MidiTransportMode : uint8_t {
 
 // Modular external MIDI Note & Trigger routing (TRS MIDI In, USB-C MIDI, and BLE-MIDI).
 enum class MidiNoteMode : uint8_t {
-    Off = 0,        // Ignore MIDI notes (pure drone; Clock & Transport still work)
-    FourChGate = 1, // 4-track multi-timbral LPG: CH N..N+3 -> OSC 1..4 independently
-    ChordDrone = 2, // Transpose KNOB 1-4 interval cluster continuously (voices stay droning)
-    ChordGate = 3,  // Transpose KNOB 1-4 interval cluster gated together through LPG
-    PolyHocket = 4, // 4-voice polyphonic + round-robin hocketing (OSC 1->2->3->4) through LPG
-    PingVoices = 5, // 4-voice trigger/drum LPG strike (note % 4 -> OSC 1..4, keeps KNOB 1-4 Hz)
+    ChordGate = 0,  // Default: transpose KNOB 1-4 interval cluster gated together
+    ChordDrone = 1, // Transpose KNOB 1-4 interval cluster continuously (voices stay droning)
+    PolyHocket = 2, // 4-voice polyphonic + round-robin hocketing (OSC 1->2->3->4)
+    PingVoices = 3, // 4-voice trigger/drum strike (note % 4 -> OSC 1..4, keeps KNOB 1-4 Hz)
+    FourChGate = 4, // 4-track multi-timbral gate: CH N..N+3 -> OSC 1..4 independently
+    ClockOnly = 5,  // Ignore MIDI notes (pure panel drone; MIDI Clock & Run/Stop still work)
     Count = 6,
 };
 
 inline constexpr uint8_t kNumMidiNoteModes = static_cast<uint8_t>(MidiNoteMode::Count);
 
 inline constexpr std::array<const char*, kNumMidiNoteModes> kMidiNoteModeLabels = {
-    "OFF", "4-CH GATE", "CHORD DRONE", "CHORD GATE", "POLY HOCKET", "PING 1-4",
+    "CHORD GATE", "CHORD DRONE", "POLY HOCKET", "PING 1-4", "4-CH GATE", "CLOCK ONLY",
 };
 
 // Finger force needed to sweep the analog carbon-pill keys from feather touch to 100% pressure.
@@ -141,7 +141,7 @@ struct GlobalConfigState {
     ClockSyncMode clockSync = ClockSyncMode::Auto;
     MidiTransportMode midiTransport = MidiTransportMode::Off;
     uint8_t midiChannel = 0u; // 0 = OMNI, 1..16 = MIDI Channel 1..16
-    MidiNoteMode midiNoteMode = MidiNoteMode::Off;
+    MidiNoteMode midiNoteMode = MidiNoteMode::ChordGate;
     uint8_t midiLpgDecayCc72 = kDefaultMidiLpgDecayCc72; // 0..127 -> 15 ms..1.5 s vactrol tail
     PressureTouch pressureTouch = PressureTouch::Medium;
 };
@@ -349,7 +349,7 @@ struct DeviceSettingsBlob {
     uint16_t internalBpmTenths = 1200u;
     uint8_t midiChannel = 0u;
     uint8_t pressureTouchPlus1 = 0u; // 0 = legacy blob (Medium), 1..5 = PressureTouch + 1
-    uint8_t midiNoteMode = 0u;       // 0 = Off (legacy default), 1..5 = MidiNoteMode
+    uint8_t midiNoteMode = 0u;       // v2 (flag bit 3 = 1): 0..5 MidiNoteMode (0 = ChordGate)
     uint8_t midiLpgDecayPlus1 = 0u;  // 0 = legacy default (57), 1..128 = midiLpgDecayCc72 + 1
 };
 static_assert(sizeof(DeviceSettingsBlob) == 16u, "DeviceSettingsBlob must be 16 bytes");
@@ -375,6 +375,7 @@ inline DeviceSettingsBlob encodeDeviceSettings(const GlobalConfigState& config,
     if (config.muteMode == KeySwitchMode::Latching) {
         flags |= (1u << 2u);
     }
+    flags |= (1u << 3u); // Marks v2 MidiNoteMode enum ordering (0 = ChordGate .. 5 = ClockOnly)
     if (config.snapMode == KeySwitchMode::Latching) {
         flags |= (1u << 4u);
     }
@@ -439,9 +440,21 @@ inline bool decodeDeviceSettings(const DeviceSettingsBlob& blob, GlobalConfigSta
         (blob.pressureTouchPlus1 >= 1u && blob.pressureTouchPlus1 <= kNumPressureTouchLevels)
             ? static_cast<PressureTouch>(blob.pressureTouchPlus1 - 1u)
             : PressureTouch::Medium;
-    outConfig.midiNoteMode = (blob.midiNoteMode < kNumMidiNoteModes)
-                                 ? static_cast<MidiNoteMode>(blob.midiNoteMode)
-                                 : MidiNoteMode::Off;
+    if ((blob.configFlags & (1u << 3u)) != 0u) {
+        outConfig.midiNoteMode = (blob.midiNoteMode < kNumMidiNoteModes)
+                                     ? static_cast<MidiNoteMode>(blob.midiNoteMode)
+                                     : MidiNoteMode::ChordGate;
+    } else {
+        // Migrate legacy v1 NVS enum ordering: {0:Off->ChordGate, 1:FourChGate, 2:ChordDrone,
+        // 3:ChordGate, 4:PolyHocket, 5:PingVoices}
+        static constexpr std::array<MidiNoteMode, 6> kLegacyV1NoteModeMap = {
+            MidiNoteMode::ChordGate, MidiNoteMode::FourChGate, MidiNoteMode::ChordDrone,
+            MidiNoteMode::ChordGate, MidiNoteMode::PolyHocket, MidiNoteMode::PingVoices,
+        };
+        outConfig.midiNoteMode = (blob.midiNoteMode < kLegacyV1NoteModeMap.size())
+                                     ? kLegacyV1NoteModeMap[blob.midiNoteMode]
+                                     : MidiNoteMode::ChordGate;
+    }
     outConfig.midiLpgDecayCc72 = (blob.midiLpgDecayPlus1 >= 1u && blob.midiLpgDecayPlus1 <= 128u)
                                      ? static_cast<uint8_t>(blob.midiLpgDecayPlus1 - 1u)
                                      : kDefaultMidiLpgDecayCc72;

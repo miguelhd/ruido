@@ -2,6 +2,7 @@
 
 #include "core/AutoPatch.h"
 #include "core/ControlSurface.h"
+#include "core/GestureLooper.h"
 #include "core/HudEnvelope.h"
 #include "core/KeyboardEngine.h"
 #include "core/LedEngine.h"
@@ -112,14 +113,21 @@ class RuidoController {
     bool anyPageOpen() const noexcept {
         return hud_.freqPageOpen || hud_.fxPageOpen || hud_.panPageOpen || hud_.lfoPageOpen ||
                hud_.editPageOpen || hud_.configPageOpen || hud_.selPageOpen || hud_.seqPageOpen ||
-               hud_.arpPageOpen;
+               hud_.arpPageOpen || hud_.recPageOpen;
     }
     void exitConfigSubView() noexcept;
     void performFactoryReset() noexcept;
     void performCleanInit() noexcept;
-    void exitAutoPatchFlow() noexcept;
+    void closeAutoPatchPage() noexcept;
+    void clearAutoPatchHistory() noexcept;
+    void checkpointAutoPatchBeforeManualEdit() noexcept;
     void triggerAutoRuidoPatch() noexcept;
     void undoAutoRuidoPatch() noexcept;
+    void triggerKeyLoopButton() noexcept;
+    void beginShiftRecHold() noexcept;
+    void toggleKeyLoopPauseFromShift() noexcept;
+    void stepShiftRecHold(float dtSec) noexcept;
+    void checkKeyLoopTouchStart() noexcept;
     void handleConfigEncoder(EncoderId encoder, int32_t ticks, KnobRate rate) noexcept;
     void closeAllPages() noexcept;
     void resetPageNav() noexcept;
@@ -153,6 +161,7 @@ class RuidoController {
     LedState leds_{};
 
     KeyboardEngine keyboard_{};
+    GestureLooper looper_{};
     SnapshotBank snapshots_{};
     AutoPatchEngine autoPatch_{};
     MidiClockTracker midiClock_{};
@@ -162,7 +171,7 @@ class RuidoController {
     LedSmoothState ledSmooth_{};
     bool knobTurnedDuringRateHold_ = false;
     bool dismissedByHome_ = false;
-    bool editRememberPan_ = false;
+    bool arpRollPristine_ = false;
     bool stateDirty_ = false;
     bool settingsDirty_ = false;
     bool livePatchDirty_ = false;
@@ -183,6 +192,7 @@ class RuidoController {
     HudMode latchedHudMode_ = HudMode::None;
     ButtonId latchedButton_ = ButtonId::Count;
     uint16_t capsuleTimerTenthsMs_ = 0u;
+    uint16_t shiftRecHoldTenthsMs_ = 0u;
     uint32_t arpTickCounter_ = 0u;
     float midiSilenceSec_ = 0.0f;
     float masterPot_ = 0.85f;

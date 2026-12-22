@@ -90,6 +90,10 @@ void KeyboardEngine::reset() noexcept {
     whitePressureQ16_.fill(0u);
     blackPressSeq_.fill(0u);
     whitePressSeq_.fill(0u);
+    loopBlackPressureQ16_.fill(0u);
+    loopWhitePressureQ16_.fill(0u);
+    loopBlackMask_ = 0u;
+    loopWhiteMask_ = 0u;
     clearKeyHold();
     heldBlackMask_ = 0u;
     heldWhiteMask_ = 0u;
@@ -103,6 +107,7 @@ void KeyboardEngine::reset() noexcept {
     shiftModelEvent_ = -1;
     holdToggledEvent_ = false;
     tapTempoEvent_ = false;
+    midiClockSynced_ = false;
     latch_ = {};
     config_ = {};
     wipePhase_ = 0.0f;
@@ -208,7 +213,7 @@ void KeyboardEngine::onBlackRisingEdge(size_t idx) noexcept {
     }
 
     if (idx == kTapBlackKeyIdx) {
-        if (model_ == KeyboardModel::RhythmLab) {
+        if (model_ == KeyboardModel::RhythmLab || midiClockSynced_) {
             tapTempoEvent_ = true;
         } else {
             unassignedChannelEvent_ = static_cast<int16_t>(phantomBlackKeyChannel(idx));
@@ -392,39 +397,27 @@ void KeyboardEngine::setWhitePressure(uint8_t whiteIdx, float pressure) noexcept
     }
 }
 
-void KeyboardEngine::buildEffectiveInput(std::array<bool, kNumBlackKeys>& effBlackHeld,
-                                         std::array<bool, kNumWhiteKeys>& effWhiteHeld,
-                                         std::array<float, kNumBlackKeys>& effBlackPress,
-                                         std::array<float, kNumWhiteKeys>& effWhitePress,
-                                         std::array<uint16_t, kNumBlackKeys>& effBlackSeq,
-                                         std::array<uint16_t, kNumWhiteKeys>& effWhiteSeq,
-                                         uint16_t& outEffBlackMask, uint16_t& outEffWhiteMask,
-                                         uint8_t& outMuteHeld,
-                                         uint8_t& outSoloHeld) const noexcept {
-    effBlackHeld.fill(false);
-    effWhiteHeld.fill(false);
-    effBlackPress.fill(0.0f);
-    effWhitePress.fill(0.0f);
-    effBlackSeq.fill(0u);
-    effWhiteSeq.fill(0u);
-    outEffBlackMask = 0u;
-    outEffWhiteMask = 0u;
-    outMuteHeld = 0u;
-    outSoloHeld = isShiftHeld() ? shiftSoloHeldMask_ : 0u;
+void KeyboardEngine::buildEffectiveInput(EffectiveInputBufs& out) const noexcept {
+    out = {};
+    out.soloHeld = isShiftHeld() ? shiftSoloHeldMask_ : 0u;
 
     for (size_t i = 0u; i < kNumTopMacroKeys; ++i) {
         const uint16_t bit = static_cast<uint16_t>(1u << i);
         const bool phys = isBlackHeld(i) && (shiftSwallowedBlackMask_ & bit) == 0u;
         const bool lat = holdActive_ && ((latchedBlackMask_ & bit) != 0u);
-        if (phys || lat) {
-            effBlackHeld[i] = true;
-            outEffBlackMask |= bit;
-            const uint16_t q =
-                (lat && (!phys || latchedBlackPressureQ16_[i] > blackPressureQ16_[i]))
-                    ? latchedBlackPressureQ16_[i]
-                    : blackPressureQ16_[i];
-            effBlackPress[i] = dequantizePressureU16(q);
-            effBlackSeq[i] = phys ? (blackPressSeq_[i] + 4u) : 1u;
+        const bool loop = (loopBlackMask_ & bit) != 0u;
+        if (phys || lat || loop) {
+            out.blackHeld[i] = true;
+            out.blackMask |= bit;
+            uint16_t q = phys ? blackPressureQ16_[i] : 0u;
+            if (lat && latchedBlackPressureQ16_[i] > q) {
+                q = latchedBlackPressureQ16_[i];
+            }
+            if (loop && loopBlackPressureQ16_[i] > q) {
+                q = loopBlackPressureQ16_[i];
+            }
+            out.blackPress[i] = dequantizePressureU16(q);
+            out.blackSeq[i] = phys ? (blackPressSeq_[i] + 4u) : (loop ? 2u : 1u);
         }
     }
 
@@ -432,15 +425,19 @@ void KeyboardEngine::buildEffectiveInput(std::array<bool, kNumBlackKeys>& effBla
         const uint16_t bit = static_cast<uint16_t>(1u << w);
         const bool phys = isWhiteHeld(w) && (shiftSwallowedWhiteMask_ & bit) == 0u;
         const bool lat = holdActive_ && ((latchedWhiteMask_ & bit) != 0u);
-        if (phys || lat) {
-            effWhiteHeld[w] = true;
-            outEffWhiteMask |= bit;
-            const uint16_t q =
-                (lat && (!phys || latchedWhitePressureQ16_[w] > whitePressureQ16_[w]))
-                    ? latchedWhitePressureQ16_[w]
-                    : whitePressureQ16_[w];
-            effWhitePress[w] = dequantizePressureU16(q);
-            effWhiteSeq[w] = phys ? (whitePressSeq_[w] + 4u) : 1u;
+        const bool loop = (loopWhiteMask_ & bit) != 0u;
+        if (phys || lat || loop) {
+            out.whiteHeld[w] = true;
+            out.whiteMask |= bit;
+            uint16_t q = phys ? whitePressureQ16_[w] : 0u;
+            if (lat && latchedWhitePressureQ16_[w] > q) {
+                q = latchedWhitePressureQ16_[w];
+            }
+            if (loop && loopWhitePressureQ16_[w] > q) {
+                q = loopWhitePressureQ16_[w];
+            }
+            out.whitePress[w] = dequantizePressureU16(q);
+            out.whiteSeq[w] = phys ? (whitePressSeq_[w] + 4u) : (loop ? 2u : 1u);
         }
     }
 
@@ -448,13 +445,13 @@ void KeyboardEngine::buildEffectiveInput(std::array<bool, kNumBlackKeys>& effBla
         const size_t mIdx = kMuteWhiteKeyBase + v;
         const uint16_t bit = static_cast<uint16_t>(1u << mIdx);
         if (isWhiteHeld(mIdx) && (shiftSwallowedWhiteMask_ & bit) == 0u) {
-            outMuteHeld |= static_cast<uint8_t>(1u << v);
-            effWhiteHeld[mIdx] = true;
-            outEffWhiteMask |= bit;
-            effWhiteSeq[mIdx] = whitePressSeq_[mIdx] + 4u;
+            out.muteHeld |= static_cast<uint8_t>(1u << v);
+            out.whiteHeld[mIdx] = true;
+            out.whiteMask |= bit;
+            out.whiteSeq[mIdx] = whitePressSeq_[mIdx] + 4u;
         }
-        if ((outSoloHeld & (1u << v)) != 0u) {
-            effWhiteSeq[mIdx] = whitePressSeq_[mIdx] + 4u;
+        if ((out.soloHeld & (1u << v)) != 0u) {
+            out.whiteSeq[mIdx] = whitePressSeq_[mIdx] + 4u;
         }
     }
 }
@@ -465,24 +462,34 @@ void KeyboardEngine::evaluate(EngineControlState& state, HudState& hud) const no
     hud.keyHoldLatched = holdActive_;
     hud.latchedBlackMask = holdActive_ ? (latchedBlackMask_ & kAnalogBlackExprMask) : 0u;
     hud.latchedWhiteMask = holdActive_ ? (latchedWhiteMask_ & kAnalogWhiteExprMask) : 0u;
+    hud.loopBlackMask = static_cast<uint8_t>(loopBlackMask_ & 0xFFu);
+    hud.loopWhiteMask = loopWhiteMask_ & kAnalogWhiteExprMask;
     hud.keyHoldCount =
         static_cast<uint8_t>(popcount16(hud.latchedBlackMask) + popcount16(hud.latchedWhiteMask));
     hud.heldBlackMask = heldBlackMask_;
     hud.heldWhiteMask = heldWhiteMask_;
     for (size_t i = 0u; i < kNumBlackKeys; ++i) {
-        const bool lat = (i < kNumTopMacroKeys) && ((hud.latchedBlackMask & (1u << i)) != 0u);
-        const uint16_t q =
-            (lat && (!isBlackHeld(i) || latchedBlackPressureQ16_[i] > blackPressureQ16_[i]))
-                ? latchedBlackPressureQ16_[i]
-                : blackPressureQ16_[i];
+        uint16_t q = isBlackHeld(i) ? blackPressureQ16_[i] : 0u;
+        if (i < kNumTopMacroKeys) {
+            if (((hud.latchedBlackMask >> i) & 1u) != 0u && latchedBlackPressureQ16_[i] > q) {
+                q = latchedBlackPressureQ16_[i];
+            }
+            if (((hud.loopBlackMask >> i) & 1u) != 0u && loopBlackPressureQ16_[i] > q) {
+                q = loopBlackPressureQ16_[i];
+            }
+        }
         hud.blackPressureQ8[i] = quantizeU16ToU8(q);
     }
     for (size_t i = 0u; i < kNumWhiteKeys; ++i) {
-        const bool lat = (i < kMuteWhiteKeyBase) && ((hud.latchedWhiteMask & (1u << i)) != 0u);
-        const uint16_t q =
-            (lat && (!isWhiteHeld(i) || latchedWhitePressureQ16_[i] > whitePressureQ16_[i]))
-                ? latchedWhitePressureQ16_[i]
-                : whitePressureQ16_[i];
+        uint16_t q = isWhiteHeld(i) ? whitePressureQ16_[i] : 0u;
+        if (i < kMuteWhiteKeyBase) {
+            if (((hud.latchedWhiteMask >> i) & 1u) != 0u && latchedWhitePressureQ16_[i] > q) {
+                q = latchedWhitePressureQ16_[i];
+            }
+            if (((hud.loopWhiteMask >> i) & 1u) != 0u && loopWhitePressureQ16_[i] > q) {
+                q = loopWhitePressureQ16_[i];
+            }
+        }
         hud.whitePressureQ8[i] = quantizeU16ToU8(q);
     }
 
@@ -494,22 +501,11 @@ void KeyboardEngine::evaluate(EngineControlState& state, HudState& hud) const no
     hud.activePunchVoice = 0u;
     hud.activePunchValue = 0.0f;
 
-    std::array<bool, kNumBlackKeys> effBlackHeld{};
-    std::array<bool, kNumWhiteKeys> effWhiteHeld{};
-    std::array<float, kNumBlackKeys> effBlackPress{};
-    std::array<float, kNumWhiteKeys> effWhitePress{};
-    std::array<uint16_t, kNumBlackKeys> effBlackSeq{};
-    std::array<uint16_t, kNumWhiteKeys> effWhiteSeq{};
-    uint16_t effBlackMask = 0u;
-    uint16_t effWhiteMask = 0u;
-    uint8_t muteHeldMask = 0u;
-    uint8_t soloHeldMask = 0u;
-    buildEffectiveInput(effBlackHeld, effWhiteHeld, effBlackPress, effWhitePress, effBlackSeq,
-                        effWhiteSeq, effBlackMask, effWhiteMask, muteHeldMask, soloHeldMask);
-
-    const KeyboardInputView view{effBlackHeld, effWhiteHeld, effBlackPress, effWhitePress,
-                                 effBlackSeq,  effWhiteSeq,  effBlackMask,  effWhiteMask,
-                                 muteHeldMask, soloHeldMask, latch_,        config_};
+    EffectiveInputBufs eff{};
+    buildEffectiveInput(eff);
+    const KeyboardInputView view{eff.blackHeld, eff.whiteHeld, eff.blackPress, eff.whitePress,
+                                 eff.blackSeq,  eff.whiteSeq,  eff.blackMask,  eff.whiteMask,
+                                 eff.muteHeld,  eff.soloHeld,  latch_,         config_};
     keyboardModelOps(model_).evaluate(view, state, hud);
 
     if (hud.shiftHeld && !hud.saveArmed) {
@@ -580,7 +576,7 @@ void KeyboardEngine::evaluate(EngineControlState& state, HudState& hud) const no
         const float holdVal = holdActive_ ? ((hud.keyHoldCount > 0u) ? 1.0f : 0.5f) : 0.0f;
         physPunch.note(blackPressSeq_[kHoldBlackKeyIdx], KeyPunchKind::KeyHoldSwitch, 0u, holdVal);
     }
-    if (model_ == KeyboardModel::RhythmLab && isBlackHeld(kTapBlackKeyIdx) &&
+    if ((model_ == KeyboardModel::RhythmLab || midiClockSynced_) && isBlackHeld(kTapBlackKeyIdx) &&
         (shiftSwallowedBlackMask_ & (1u << kTapBlackKeyIdx)) == 0u) {
         physPunch.note(blackPressSeq_[kTapBlackKeyIdx], KeyPunchKind::TapTempo, 0u, 1.0f);
     }
@@ -605,31 +601,25 @@ void KeyboardEngine::stepAndComputeKeyLeds(float dtSec, float animPhase,
         return;
     }
 
-    // In 3/3 RHYTHM LAB, TAP (`POLY`, Black 9) pulses on quarter notes (damped above 900 BPM).
-    if (!hud.shiftHeld && model_ == KeyboardModel::RhythmLab) {
-        outLeds.blackKeyLeds[kTapBlackKeyIdx] = computeTapTempoBeatGlow(state, rhythmPhase);
+    // TAP (`POLY`, Black 9) pulses on quarter notes in 3/3 RHYTHM LAB and whenever external MIDI
+    // Clock is connected (`hud.midiClockSynced`), reflecting current tempo across all models.
+    if (!hud.shiftHeld && (model_ == KeyboardModel::RhythmLab || hud.midiClockSynced)) {
+        const float clkPh = hud.midiClockSynced ? state.global.midiClockPhase01 : rhythmPhase;
+        outLeds.blackKeyLeds[kTapBlackKeyIdx] =
+            computeTapTempoBeatGlow(state, clkPh, hud.midiClockSynced);
     }
     if (!hud.shiftHeld) {
         applyMidiGatedVoiceLeds(state, telemetry, outLeds.whiteKeyLeds);
     }
 
     if (!hud.shiftHeld) {
-        std::array<bool, kNumBlackKeys> effBlackHeld{};
-        std::array<bool, kNumWhiteKeys> effWhiteHeld{};
-        std::array<float, kNumBlackKeys> effBlackPress{};
-        std::array<float, kNumWhiteKeys> effWhitePress{};
-        std::array<uint16_t, kNumBlackKeys> effBlackSeq{};
-        std::array<uint16_t, kNumWhiteKeys> effWhiteSeq{};
-        uint16_t effBlackMask = 0u;
-        uint16_t effWhiteMask = 0u;
-        uint8_t muteHeldMask = 0u;
-        uint8_t soloHeldMask = 0u;
-        buildEffectiveInput(effBlackHeld, effWhiteHeld, effBlackPress, effWhitePress, effBlackSeq,
-                            effWhiteSeq, effBlackMask, effWhiteMask, muteHeldMask, soloHeldMask);
-        if (state.global.masterRun && (effBlackMask | effWhiteMask) != 0u) {
-            const KeyboardInputView view{effBlackHeld, effWhiteHeld, effBlackPress, effWhitePress,
-                                         effBlackSeq,  effWhiteSeq,  effBlackMask,  effWhiteMask,
-                                         muteHeldMask, soloHeldMask, latch_,        config_};
+        EffectiveInputBufs eff{};
+        buildEffectiveInput(eff);
+        if (state.global.masterRun && (eff.blackMask | eff.whiteMask) != 0u) {
+            const KeyboardInputView view{eff.blackHeld,  eff.whiteHeld, eff.blackPress,
+                                         eff.whitePress, eff.blackSeq,  eff.whiteSeq,
+                                         eff.blackMask,  eff.whiteMask, eff.muteHeld,
+                                         eff.soloHeld,   latch_,        config_};
             keyboardModelOps(model_).choreographActiveLeds(view, animPhase, state, hud, stutMask,
                                                            rhythmPhase, outLeds);
         }

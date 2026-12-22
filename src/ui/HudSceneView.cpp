@@ -4,6 +4,7 @@
 #include "core/HudEnvelope.h"
 #include "core/KeyboardModelSpec.h"
 #include "ui/FontSansAA.h"
+#include "ui/GraphStyle.h"
 #include "ui/HudKeybedInspector.h"
 #include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
@@ -43,6 +44,7 @@ void compositeSceneKeybedAndBracket(const MonoStripCanvas& cv,
 
 void HudSceneView::reset() noexcept {
     autoPatch_.reset();
+    keyLoop_.reset();
     sceneKeyGlow_.fill(0.0f);
     savePhase_ = 0.0f;
     morphPhase_ = 0.0f;
@@ -54,6 +56,7 @@ void HudSceneView::reset() noexcept {
 
 void HudSceneView::clearImmediate() noexcept {
     autoPatch_.clearImmediate();
+    keyLoop_.clearImmediate();
     savePhase_ = 0.0f;
     morphPhase_ = 0.0f;
     primed_ = false;
@@ -62,6 +65,7 @@ void HudSceneView::clearImmediate() noexcept {
 void HudSceneView::update(float dtClamped, const EngineControlState& control,
                           const HudState& effectiveHud) noexcept {
     autoPatch_.update(dtClamped, control, effectiveHud);
+    keyLoop_.update(dtClamped, effectiveHud);
     const bool saveAct = isSaveActive(effectiveHud);
     const bool morphAct = isPresetSceneActive(effectiveHud);
     const bool wasInvisible = !hasResidualPhase();
@@ -122,7 +126,7 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
         const char* subtitle = deleteMode                         ? "CLEAR A SAVED SCENE SLOT"
                                : (pageMode == SavePageMode::Init) ? "START A SLOT FROM SCRATCH"
                                                                   : "SAVE CURRENT SOUND TO A SLOT";
-        cv.drawSansCentered(kFontSansSmall, 120, 35, subtitle, 168u, 0);
+        cv.drawSansCentered(kFontSansSmall, 120, kHudTopSubtitleY, subtitle, kHudTopSubtitleLum, 0);
     }
 
     // 2. Open, Container-Free 4-Slot Status Columns (`ACTIVE` / `SAVED` / `EMPTY`)
@@ -169,17 +173,22 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
                                 ? ((occMask == 0u) ? "NO SAVED SCENES" : "TAP SCENE KEY TO DELETE")
                             : (pageMode == SavePageMode::Init) ? "TAP SCENE KEY TO INIT"
                                                                : "TAP SCENE KEY TO SAVE";
-        const char* line2 = (pageMode == SavePageMode::Init) ? "TAP SAVE TO EXIT"
+        const char* line2 = (pageMode == SavePageMode::Init) ? "TAP SAVE TO EXIT, SELECT TO SWITCH"
                                                              : "TAP SAVE OR TURN SELECT TO SWITCH";
-        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine1Y, line1, 148u, 0);
-        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine2Y, line2, 122u, 0);
+        static_assert(measureSansText(kFontSansSmall, "TAP SAVE TO EXIT, SELECT TO SWITCH", 0) <=
+                          224,
+                      "SAVE footer must fit inside 240 px width");
+        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine1Y, line1, kKeybedFooterLine1Lum,
+                            0);
+        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine2Y, line2, kKeybedFooterLine2Lum,
+                            0);
     }
 }
 
 void HudSceneView::compositePresetSceneStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alpha8,
                                              const HudState& frameHud,
                                              void (*coProcYield)() noexcept) const noexcept {
-    if (alpha8 == 0u || y1 <= 54 || y0 >= 224) {
+    if (alpha8 == 0u || y1 <= 54 || y0 >= 234) {
         return;
     }
     const MonoStripCanvas cv{lumBuf, y0, y1, alpha8};
@@ -218,9 +227,50 @@ void HudSceneView::compositePresetSceneStrip(int y0, int y1, uint8_t* lumBuf, ui
     }
 
     // 2. Calm 2-line SHIFT + hardware location guidance below
-    if (y1 > 184 && y0 < 224 && frameHud.knobBank == KnobBankMode::None) {
-        cv.drawSansCentered(kFontSansSmall, 120, 188, "HOLD SHIFT FOR SCENE KEYS", 158u, 0);
-        cv.drawSansCentered(kFontSansSmall, 120, 203, "SHIFT = LIT TOP-RIGHT KEY", 116u, 0);
+    if (y1 > 200 && y0 < 234 && frameHud.knobBank == KnobBankMode::None) {
+        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine1Y, "HOLD SHIFT FOR SCENE KEYS",
+                            kKeybedFooterLine1Lum, 0);
+        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine2Y, "SHIFT = LIT TOP-RIGHT KEY",
+                            kKeybedFooterLine2Lum, 0);
+    }
+}
+
+void HudSceneView::compositeAllStrips(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
+                                      uint16_t* linScratch, float hudAlpha01, float vizGain01,
+                                      const EngineControlState& control, const HudState& frameHud,
+                                      const LfoSignalArray& lfoOutput,
+                                      const std::array<float, kNumOscillators>& voicePeak,
+                                      void (*coProcYield)() noexcept) const noexcept {
+    float dummy01 = 0.0f;
+    const uint8_t saveAlpha8 = resolveSubViewAlpha(savePhase_, hudAlpha01, dummy01);
+    const uint8_t presetSceneAlpha8 = resolveSubViewAlpha(morphPhase_, hudAlpha01, dummy01);
+    const uint8_t autoPatchAlpha8 = resolveSubViewAlpha(autoPatch_.phase(), hudAlpha01, dummy01);
+    const uint8_t keyLoopAlpha8 = resolveSubViewAlpha(keyLoop_.phase(), hudAlpha01, dummy01);
+
+    if (isSaveActive(frameHud)) {
+        if (presetSceneAlpha8 > 0u) {
+            compositePresetSceneStrip(y0, y1, lumBuf, presetSceneAlpha8, frameHud, coProcYield);
+        }
+        if (saveAlpha8 > 0u) {
+            compositeSaveStrip(y0, y1, lumBuf, saveAlpha8, frameHud, coProcYield);
+        }
+    } else {
+        if (saveAlpha8 > 0u) {
+            compositeSaveStrip(y0, y1, lumBuf, saveAlpha8, frameHud, coProcYield);
+        }
+        if (presetSceneAlpha8 > 0u) {
+            compositePresetSceneStrip(y0, y1, lumBuf, presetSceneAlpha8, frameHud, coProcYield);
+        }
+    }
+    if (autoPatchAlpha8 > 0u) {
+        autoPatch_.compositeStrip(y0, y1, stripHeight, lumBuf, linScratch, autoPatchAlpha8,
+                                  scaleAlpha8(autoPatchAlpha8, vizGain01), control, frameHud,
+                                  lfoOutput, voicePeak, coProcYield);
+    }
+    if (keyLoopAlpha8 > 0u) {
+        keyLoop_.compositeStrip(y0, y1, stripHeight, lumBuf, linScratch, keyLoopAlpha8,
+                                scaleAlpha8(keyLoopAlpha8, vizGain01), control, frameHud,
+                                coProcYield);
     }
 }
 

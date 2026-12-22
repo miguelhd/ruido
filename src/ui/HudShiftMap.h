@@ -71,8 +71,10 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
     const bool sceneHot =
         (hud.shiftFocus == ShiftFocus::Scene) || (hud.activePunch == KeyPunchKind::SnapshotRecall);
     const bool soloHot = (hud.activePunch == KeyPunchKind::SpotlightSolo);
-    const bool undoHot = hud.arpPageOpen && (hud.shiftFocus == ShiftFocus::Undo);
-    const bool showArpUndo = hud.arpPageOpen && ((hud.arpUndoCount > 0u) || undoHot);
+    const bool undoHot = (hud.shiftFocus == ShiftFocus::Undo);
+    const bool showArpUndo = (hud.arpUndoCount > 0u) || undoHot;
+    const bool showRecLoop = isKeyLoopLoaded(hud.keyLoopState);
+    const bool loopHot = showRecLoop && (hud.shiftFocus == ShiftFocus::ClearLoop);
     const float wipe = static_cast<float>(hud.modeWipeQ8) * (1.0f / 255.0f);
     const float wipeProg = 1.0f - wipe;
 
@@ -115,15 +117,15 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
         for (int c = 0; c < 6; ++c) {
             const float bx = 132.25f + static_cast<float>(c) * 15.5f;
             fillKeybedStadiumSDF(cv, bx - 6.0f, 58.5f, bx + 6.0f, 68.5f, 1.8f, 12u, 26u, 238u);
-            if (c == 2 && showArpUndo) {
-                // Only inside AUTO RUIDO PATCH flow: highlight `ARP` (`UNDO` under SHIFT)
-                const auto uFill = static_cast<uint8_t>(undoHot ? 44u : 24u);
-                const auto uRim = static_cast<uint8_t>(undoHot ? 255u : 188u);
-                const float uDot = undoHot ? 1.0f : 0.65f;
+            if ((c == 2 && showArpUndo) || (c == 5 && showRecLoop)) {
+                const bool btnHot = (c == 2) ? undoHot : loopHot;
+                const auto uFill = static_cast<uint8_t>(btnHot ? 44u : 24u);
+                const auto uRim = static_cast<uint8_t>(btnHot ? 255u : 188u);
+                const float uDot = btnHot ? 1.0f : 0.65f;
                 fillKeybedStadiumSDF(cv, bx - 6.0f, 71.5f, bx + 6.0f, 81.5f, 1.8f, uFill, uRim,
                                      246u);
                 fillKeybedSwitchDotSDF(cv, bx, 76.5f, uDot, true);
-                if (undoHot) {
+                if (btnHot) {
                     cv.drawOpticalBead(bx, 76.5f, 0.90f, 1.90f);
                 }
             } else {
@@ -136,6 +138,10 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
         if (showArpUndo) {
             cv.drawSansCentered(kFontSansSmall, 163, 57, "UNDO", undoHot ? 255u : 236u, 0);
             cv.drawVerticalSlit(163.25f, 67.0f, 71.5f, undoHot ? 242.0f : 152.0f);
+        }
+        if (showRecLoop) {
+            cv.drawSansCentered(kFontSansSmall, 210, 57, "LOOP", loopHot ? 255u : 236u, 0);
+            cv.drawVerticalSlit(209.75f, 67.0f, 71.5f, loopHot ? 242.0f : 152.0f);
         }
         if (coProcYield != nullptr) {
             coProcYield();
@@ -195,9 +201,17 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
         cv.drawVerticalSlit(kbR, 89.2f, 94.2f, kbBrkLum);
 
         const float shiftKeyX = shiftBlackX(kShiftBlackKeyIdx);
-        cv.drawSansCentered(kFontSansSmall, static_cast<int>(shiftKeyX + 0.5f), 74, "SHIFT", 242u,
-                            0);
-        cv.drawVerticalSlit(shiftKeyX, 86.5f, 94.2f, 214.0f);
+        if (showRecLoop) {
+            constexpr float kShiftLblX = 186.0f;
+            cv.drawSansCentered(kFontSansSmall, static_cast<int>(kShiftLblX), 74, "SHIFT", 242u, 0);
+            cv.drawVerticalSlit(kShiftLblX, 86.5f, 89.2f, 214.0f);
+            cv.drawHorizontalFilament(kShiftLblX, shiftKeyX, 89.2f, 214.0f, 0.58f, false);
+            cv.drawVerticalSlit(shiftKeyX, 89.2f, 94.2f, 214.0f);
+        } else {
+            cv.drawSansCentered(kFontSansSmall, static_cast<int>(shiftKeyX + 0.5f), 74, "SHIFT",
+                                242u, 0);
+            cv.drawVerticalSlit(shiftKeyX, 86.5f, 94.2f, 214.0f);
+        }
 
         // Top 11 raised keys (`3 · 2 · 3 · 2 · 1`): `0..2` = `KEYBOARD` switches, `10` = `SHIFT`
         constexpr float kBTop = 96.5f;
@@ -347,12 +361,15 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
         const char* desc = tempoHot   ? "MASTER CLOCK SPEED (20-3000 BPM)"
                            : modelHot ? "SWAP ACTIVE KEYBOARD MODEL (1-3)"
                            : undoHot  ? "STEP BACK TO PREVIOUS RANDOM PATCH"
+                           : loopHot  ? "TAP TO PAUSE OR PLAY, HOLD TO ERASE"
                            : sceneHot ? keyPunchGuidanceDesc(KeyPunchKind::SnapshotRecall)
                            : soloHot  ? keyPunchGuidanceDesc(KeyPunchKind::SpotlightSolo)
                                       : "USE LIT CONTROLS WHILE HOLDING SHIFT";
-        const uint8_t descLum =
-            (tempoHot || modelHot || undoHot || sceneHot || soloHot) ? 195u : 138u;
-        cv.drawSansCentered(kFontSansSmall, 120, showPressBar ? 208 : 206, desc, descLum, 0);
+        const uint8_t descLum = (tempoHot || modelHot || undoHot || loopHot || sceneHot || soloHot)
+                                    ? 195u
+                                    : kKeybedFooterLine1Lum;
+        cv.drawSansCentered(kFontSansSmall, 120, showPressBar ? 208 : kKeybedFooterSingleY, desc,
+                            descLum, 0);
     }
 }
 

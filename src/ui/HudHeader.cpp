@@ -2,6 +2,7 @@
 
 #include "core/DspMath.h"
 #include "core/EncoderMath.h"
+#include "core/FilterModMath.h"
 #include "core/GlobalConfig.h"
 #include "core/KeyPunchSpec.h"
 #include "core/KeyboardModelSpec.h"
@@ -149,7 +150,8 @@ void compositeIdlePeakMeters(const MonoStripCanvas& idleCv, float smoothedPeakL,
 
 void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
                       const HudState& hud, const LfoSignalArray& lfoOutput, uint8_t stutterGateMask,
-                      float finePhase, float coarsePhase) noexcept {
+                      float finePhase, float coarsePhase, float rhythmPhase01) noexcept {
+    (void)rhythmPhase01;
     out = PreparedHudHeader{};
     if (hud.mode == HudMode::None) {
         return;
@@ -162,11 +164,6 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
     const float hdrPitchMode = control.global.pitchPressureMode ? 1.0f : 0.0f;
     const auto voiceAud = [&](size_t vi) noexcept {
         return evaluateVoiceCircuit(control, vi, stutterGateMask);
-    };
-    const auto livePwAt = [&](size_t vi) noexcept {
-        return computeLiveVoicePulseWidth(control.voices[vi], lfoOutput[lfoBankIndex(vi, 0u)],
-                                          lfoOutput[lfoBankIndex(vi, 1u)],
-                                          control.keyMod.voicePwDelta[vi]);
     };
     const auto liveAmpAt = [&](size_t vi) noexcept {
         return evaluateLiveOscAmplitude(control, vi, lfoOutput[lfoBankIndex(vi, 0u)],
@@ -188,76 +185,28 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
                 lfoOutput[lfoBankIndex(kv, 1u)], control.midi.voiceFreqHz[kv]);
             voiceLiveHz = liveHz * pitchMul;
             appendPrecisionHz(out.rightText, 0u, sizeof(out.rightText), voiceLiveHz);
+        } else if (hud.freqPageOpen) {
+            appendStr(out.rightText, 0u, sizeof(out.rightText), "1 / 3");
         }
         break;
     }
-    case HudMode::PulseWidth: {
-        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "DUTY");
-        if (hud.focusedKnob < kNumOscillators) {
-            const uint8_t kv = hud.focusedKnob & 3u;
-            size_t lp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
-            appendUInt(out.leftSuffix, lp, sizeof(out.leftSuffix), static_cast<uint32_t>(kv + 1u));
-            if (voiceAud(kv).muteBlend >= 0.999f) {
-                appendStr(out.rightText, 0u, sizeof(out.rightText), "MUTED");
-            } else {
-                appendStr(out.rightText, 0u, sizeof(out.rightText),
-                          (absf(livePwAt(kv) - 0.50f) <= 0.015f) ? "SQUARE" : "PULSE");
-            }
-        } else {
-            bool anyActive = false;
-            bool anyPulse = false;
-            for (size_t vi = 0u; vi < kNumOscillators; ++vi) {
-                if (voiceAud(vi).muteBlend < 0.999f) {
-                    anyActive = true;
-                    if (absf(livePwAt(vi) - 0.50f) > 0.015f) {
-                        anyPulse = true;
-                    }
-                }
-            }
-            appendStr(out.rightText, 0u, sizeof(out.rightText),
-                      !anyActive ? "MUTED" : (anyPulse ? "PULSE" : "SQUARE"));
-        }
+    case HudMode::PulseWidth:
+        formatHeaderDutyOrDrift(control, hud, lfoOutput, stutterGateMask, false, out.leftMain,
+                                sizeof(out.leftMain), out.leftSuffix, sizeof(out.leftSuffix),
+                                out.rightText, sizeof(out.rightText));
         break;
-    }
-    case HudMode::VoiceDrift: {
-        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "DRIFT");
-        if (hud.focusedKnob < kNumOscillators) {
-            const uint8_t kv = hud.focusedKnob & 3u;
-            size_t lp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
-            appendUInt(out.leftSuffix, lp, sizeof(out.leftSuffix), static_cast<uint32_t>(kv + 1u));
-            const VoiceParams& dvp = control.voices[kv];
-            if (voiceAud(kv).muteBlend >= 0.999f) {
-                appendStr(out.rightText, 0u, sizeof(out.rightText), "MUTED");
-            } else {
-                appendStr(out.rightText, 0u, sizeof(out.rightText),
-                          (dvp.drift <= 0.004f) ? "LOCKED" : "ANALOG 1/F");
-            }
-        } else {
-            bool anyActive = false;
-            bool anyDrifting = false;
-            for (size_t vi = 0u; vi < kNumOscillators; ++vi) {
-                if (voiceAud(vi).muteBlend < 0.999f) {
-                    anyActive = true;
-                    if (control.voices[vi].drift > 0.004f) {
-                        anyDrifting = true;
-                    }
-                }
-            }
-            appendStr(out.rightText, 0u, sizeof(out.rightText),
-                      !anyActive ? "MUTED" : (anyDrifting ? "ANALOG 1/F" : "LOCKED"));
-        }
+    case HudMode::VoiceDrift:
+        formatHeaderDutyOrDrift(control, hud, lfoOutput, stutterGateMask, true, out.leftMain,
+                                sizeof(out.leftMain), out.leftSuffix, sizeof(out.leftSuffix),
+                                out.rightText, sizeof(out.rightText));
         break;
-    }
-    case HudMode::VoiceFilter: {
-        const uint8_t fv = hud.fxVoiceFocus & 3u;
-        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "FILTER");
-        size_t p = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
-        appendUInt(out.leftSuffix, p, sizeof(out.leftSuffix), static_cast<uint32_t>(fv + 1u));
-        appendStr(out.rightText, 0u, sizeof(out.rightText), "12 dB HP -> LP");
+    case HudMode::VoiceFilter:
+        formatHeaderFilterStatus(hud, out.leftMain, sizeof(out.leftMain), out.leftSuffix,
+                                 sizeof(out.leftSuffix), out.rightText, sizeof(out.rightText),
+                                 out.isStepBadgeText);
         break;
-    }
     case HudMode::Amplitude: {
-        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "LEVEL");
+        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "EDIT LEVELS");
         if (hud.focusedKnob < kNumOscillators) {
             const uint8_t kv = hud.focusedKnob & 3u;
             size_t lp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
@@ -267,6 +216,8 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
             } else {
                 formatHeaderDriveValue(liveAmpAt(kv), out.rightText, sizeof(out.rightText));
             }
+        } else if (hud.editPageOpen) {
+            appendStr(out.rightText, 0u, sizeof(out.rightText), "1 / 2");
         } else {
             formatHeaderEnsembleDrive(control, lfoOutput, stutterGateMask, out.rightText,
                                       sizeof(out.rightText));
@@ -274,9 +225,14 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
         break;
     }
     case HudMode::Panning:
-        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "PAN");
-        formatHeaderPanMode(control, hud, stutterGateMask, out.leftSuffix, sizeof(out.leftSuffix),
-                            out.rightText, sizeof(out.rightText));
+        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "EDIT PAN");
+        if (hud.panPageOpen &&
+            (control.global.monoCollapse || hud.focusedKnob >= kNumOscillators)) {
+            appendStr(out.rightText, 0u, sizeof(out.rightText), "2 / 2");
+        } else {
+            formatHeaderPanMode(control, hud, stutterGateMask, out.leftSuffix,
+                                sizeof(out.leftSuffix), out.rightText, sizeof(out.rightText));
+        }
         break;
     case HudMode::MasterLevel:
         appendStr(out.leftMain, 0u, sizeof(out.leftMain), "MASTER LEVEL");
@@ -368,7 +324,7 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
         appendUInt(out.leftSuffix, sp, sizeof(out.leftSuffix), static_cast<uint32_t>(lv + 1u));
         const char* lfoRight = (lfoSlotDepth(lvp, sub) <= 0.002f) ? "BYPASSED"
                                : control.global.masterRun         ? "ACTIVE"
-                                                                  : "STOPPED";
+                                                                  : "AUDIO OFF";
         appendStr(out.rightText, 0u, sizeof(out.rightText), lfoRight);
         break;
     }
@@ -385,28 +341,20 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
             break;
         }
         case ConfigSubView::Credits: {
-            appendStr(out.leftMain, 0u, sizeof(out.leftMain), "CREDITS");
             size_t p = appendStr(out.rightText, 0u, sizeof(out.rightText), "v");
             appendStr(out.rightText, p, sizeof(out.rightText), kRuidoVersionStr);
             break;
         }
         case ConfigSubView::List:
-        default: {
+        default:
             appendStr(out.leftMain, 0u, sizeof(out.leftMain), "GLOBAL CONFIG");
-            const uint32_t cur = static_cast<uint32_t>(
-                (hud.configCursor < kNumGlobalConfigItems) ? (hud.configCursor + 1u) : 1u);
-            size_t p = appendUInt(out.rightText, 0u, sizeof(out.rightText), cur);
-            p = appendStr(out.rightText, p, sizeof(out.rightText), " / ");
-            appendUInt(out.rightText, p, sizeof(out.rightText),
-                       static_cast<uint32_t>(kNumGlobalConfigItems));
             break;
-        }
         }
         break;
     }
     case HudMode::MidiSeq: {
         appendStr(out.leftMain, 0u, sizeof(out.leftMain), "MIDI");
-        if (hud.config.midiNoteMode != MidiNoteMode::Off) {
+        if (hud.midiActivitySeen) {
             const auto mIdx = static_cast<uint8_t>(hud.config.midiNoteMode);
             size_t sp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " ");
             appendStr(out.leftSuffix, sp, sizeof(out.leftSuffix),
@@ -425,7 +373,9 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
     }
     case HudMode::AutoPatch: {
         appendStr(out.leftMain, 0u, sizeof(out.leftMain), "AUTO RUIDO PATCH");
-        if (hud.arpRollNum == 0u) {
+        if (!control.global.masterRun) {
+            appendStr(out.rightText, 0u, sizeof(out.rightText), "AUDIO OFF");
+        } else if (hud.arpRollNum == 0u) {
             appendStr(out.rightText, 0u, sizeof(out.rightText), "ORIGINAL");
         } else {
             const size_t rp = appendStr(out.rightText, 0u, sizeof(out.rightText), "#");
@@ -434,6 +384,10 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
         }
         break;
     }
+    case HudMode::KeyLoop:
+        formatKeyLoopHeader(control.global.masterRun, hud, out.leftMain, sizeof(out.leftMain),
+                            out.rightText, sizeof(out.rightText));
+        break;
     case HudMode::KeyboardModel:
     case HudMode::KeyboardPlay:
     case HudMode::ShiftMap:
@@ -445,8 +399,8 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
         break;
     }
 
-    if (hud.mode != HudMode::None && !out.showHeaderBar && !out.showSceneDots &&
-        out.rightText[0] == '\0') {
+    if (hud.mode != HudMode::None && hud.mode != HudMode::GlobalConfig && !out.showHeaderBar &&
+        !out.showSceneDots && out.rightText[0] == '\0') {
         const char* defStatus = !control.global.masterRun     ? "AUDIO OFF"
                                 : control.global.monoCollapse ? "MONO"
                                                               : "STEREO";
@@ -455,9 +409,19 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
 
     out.isRuidoAbout =
         (hud.mode == HudMode::GlobalConfig) && (hud.configSubView == ConfigSubView::Credits);
+    const bool isHomeOrEditStepBadge =
+        (hud.freqPageOpen && hud.focusedKnob >= kNumOscillators &&
+         (hud.mode == HudMode::VoiceFrequency || hud.mode == HudMode::PulseWidth ||
+          hud.mode == HudMode::VoiceDrift)) ||
+        (hud.editPageOpen && hud.focusedKnob >= kNumOscillators &&
+         hud.mode == HudMode::Amplitude) ||
+        (hud.panPageOpen && (control.global.monoCollapse || hud.focusedKnob >= kNumOscillators) &&
+         hud.mode == HudMode::Panning);
     out.isStepBadgeText =
-        ((hud.mode == HudMode::GlobalConfig) || (hud.mode == HudMode::SaveArmed) ||
-         (hud.mode == HudMode::KeyboardModel && hud.activePunch == KeyPunchKind::None)) &&
+        (out.isStepBadgeText || (hud.mode == HudMode::GlobalConfig) ||
+         (hud.mode == HudMode::SaveArmed) ||
+         (hud.mode == HudMode::KeyboardModel && hud.activePunch == KeyPunchKind::None) ||
+         isHomeOrEditStepBadge) &&
         !out.showHeaderBar;
 
     if (out.isRuidoAbout) {
@@ -498,7 +462,7 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
                            ((hud.mode == HudMode::KeyboardPlay || hud.mode == HudMode::ShiftMap) &&
                             hud.activePunch == KeyPunchKind::SnapshotRecall);
     const auto prepRateBadge = [&](const char* badgeStr, bool isCoarse, float linPhase,
-                                   char (&valBuf)[24], int16_t& valW, int8_t& badgeTrk,
+                                   char (&valBuf)[14], int16_t& valW, int8_t& badgeTrk,
                                    int16_t& badgeW) noexcept {
         if (linPhase <= 0.001f) {
             return;
@@ -516,12 +480,10 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
                 appendStr(valBuf, 0u, sizeof(valBuf), out.rightText);
             }
         }
-        int badgeRightX = 230;
         if (valBuf[0] != '\0') {
             valW = static_cast<int16_t>(measureSansText(kFontSansSmall, valBuf, 0));
-            badgeRightX = 230 - valW - 8;
         }
-        badgeTrk = (badgeRightX == 230) ? 1 : 0;
+        badgeTrk = 0;
         badgeW = static_cast<int16_t>(measureSansText(kFontSansSmall, badgeStr, badgeTrk));
     };
 
@@ -618,7 +580,7 @@ void compositeTopHeaderStrip(const MonoStripCanvas& cv, const PreparedHudHeader&
             if (prep.isStepBadgeText) {
                 dstCv.drawSansRight(kFontSansMedium, 230, 6, prep.rightText, 174u, 0);
             } else {
-                dstCv.drawSansRight(kFontSansSmall, 230, 7, prep.rightText, 168u, 1);
+                drawHeaderSmallRightOrSplit(dstCv, prep.rightText);
             }
         }
     };

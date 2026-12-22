@@ -38,7 +38,13 @@ class MidiNoteEngine {
                       std::array<uint8_t, kNumOscillators>& outVel7, uint8_t& outHeldMask,
                       std::array<uint8_t, kNumOscillators>& outStrikeSeq) const noexcept;
 
-    bool isActive() const noexcept { return mode_ != MidiNoteMode::Off; }
+    // Arm gated silence immediately when the user explicitly selects a MIDI Note Mode via SELECT.
+    void armGateSession() noexcept { noteSessionActive_ = 1u; }
+
+    // Clear transient MIDI note/gate/CC session when external MIDI cable goes silent.
+    void clearSession() noexcept;
+
+    bool isActive() const noexcept { return mode_ != MidiNoteMode::ClockOnly; }
     bool isGatedMode() const noexcept {
         return mode_ == MidiNoteMode::FourChGate || mode_ == MidiNoteMode::ChordGate ||
                mode_ == MidiNoteMode::PolyHocket || mode_ == MidiNoteMode::PingVoices;
@@ -108,7 +114,7 @@ class MidiNoteEngine {
                                                          kDefaultDecayCc72, kDefaultDecayCc72};
     std::array<uint8_t, kNumOscillators> voiceStrikeSeq_{0u, 0u, 0u, 0u};
     uint16_t ageCounter_ = 0u;
-    MidiNoteMode mode_ = MidiNoteMode::Off;
+    MidiNoteMode mode_ = MidiNoteMode::ChordGate;
     uint8_t midiChannel_ = 0u;
     uint8_t baseDecayCc72_ = kDefaultDecayCc72;
     uint8_t heldMask_ = 0u;
@@ -117,6 +123,7 @@ class MidiNoteEngine {
     uint8_t rrCursor_ = 0u;
     int8_t chordRootNote_ = 60;
     uint8_t chordHasNote_ = 0u;
+    uint8_t noteSessionActive_ = 0u;
     uint8_t ccRailCoupling7_ = 0u;
     uint8_t ccFilterScream7_ = 0u;
     uint8_t ccLowPassDrop7_ = 0u;

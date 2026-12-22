@@ -56,7 +56,7 @@ class HudMidiSeqView {
     std::array<uint8_t, kNumOscillators> lastStrikeSeq_{0u, 0u, 0u, 0u};
     std::array<float, kNumOscillators> voiceGlow_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, kNumOscillators> laneMidPitch_{52.0f, 52.0f, 52.0f, 52.0f};
-    MidiNoteMode lastNoteMode_ = MidiNoteMode::Off;
+    MidiNoteMode lastNoteMode_ = MidiNoteMode::ChordGate;
     float barPhase01_ = 0.0f;
     float barSec_ = 2.0f;
     float dtMsRem_ = 0.0f;

@@ -112,9 +112,9 @@ class ScopeHudRenderer {
     float frameRhythmPhase_ = 0.0f;
     float syncRecoilEnv_ = 0.0f;
     float syncRecoilPhase_ = 0.0f;
+    uint32_t frameBgKeepQ8_ = 256u;
     HudMode prevHeaderBarMode_ = HudMode::None;
     KnobBankMode prevKnobBank_ = KnobBankMode::Frequency;
-    uint32_t frameBgKeepQ8_ = 256u;
     uint8_t frameStutterGateMask_ = 0x0Fu;
     uint8_t lastPhantomSeq_ = 0u;
     uint8_t phantomPin_ = 0u;

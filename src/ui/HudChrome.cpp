@@ -175,6 +175,7 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
             const bool lpgActive =
                 (nm == MidiNoteMode::FourChGate || nm == MidiNoteMode::ChordGate ||
                  nm == MidiNoteMode::PolyHocket || nm == MidiNoteMode::PingVoices);
+            const bool chActive = (nm != MidiNoteMode::ClockOnly);
             if (k == 0u) {
                 norm = static_cast<float>(hud.config.midiLpgDecayCc72 & 0x7Fu) * (1.0f / 127.0f);
                 if (!lpgActive) {
@@ -182,6 +183,9 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
                 }
             } else if (k == 1u) {
                 norm = static_cast<float>(hud.config.midiChannel) * (1.0f / 16.0f);
+                if (!chActive) {
+                    out.focused[k] = false;
+                }
             } else if (k == 2u) {
                 norm = (hud.config.clockSync == ClockSyncMode::Auto) ? 1.0f : 0.0f;
             } else {
@@ -189,7 +193,26 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
             }
             tgtSigned = 2.0f * clampf(norm, 0.0f, 1.0f) - 1.0f;
             out.posSigned[k] = tgtSigned;
-            out.dimAmount[k] = (k == 0u && !lpgActive) ? 1.0f : 0.0f;
+            out.dimAmount[k] = ((k == 0u && !lpgActive) || (k == 1u && !chActive)) ? 1.0f : 0.0f;
+            continue;
+        }
+        case KnobBankMode::KeyLoop: {
+            float signedPos = 0.0f;
+            if (k == 0u) {
+                signedPos = 2.0f * clampf(keyLoopStartNorm01(hud), 0.0f, 1.0f) - 1.0f;
+            } else if (k == 1u) {
+                signedPos =
+                    clampf((static_cast<float>(hud.keyLoopSpeedU8) - 120.0f) * (1.0f / 120.0f),
+                           -1.0f, 1.0f);
+            } else if (k == 2u) {
+                const float qNorm =
+                    clampf(static_cast<float>(hud.keyLoopQuantPct) * 0.01f, 0.0f, 1.0f);
+                signedPos = 2.0f * qNorm - 1.0f;
+            } else {
+                signedPos = 2.0f * clampf(keyLoopEndNorm01(hud), 0.0f, 1.0f) - 1.0f;
+            }
+            out.posSigned[k] = signedPos;
+            out.dimAmount[k] = 0.0f;
             continue;
         }
         default:
@@ -238,6 +261,9 @@ void prepareHudChrome(PreparedHudChrome& out, const EngineControlState& control,
         return;
     }
     if (hud.knobBank == KnobBankMode::MidiSeq && !isMidiSeqActive(hud)) {
+        return;
+    }
+    if (hud.knobBank == KnobBankMode::KeyLoop && !isKeyLoopLoaded(hud.keyLoopState)) {
         return;
     }
     const bool showOscModRow = shouldShowOscModRow(hud);
@@ -340,6 +366,9 @@ void compositeBottomKnobStrip(const MonoStripCanvas& cv, const PreparedHudChrome
         return;
     }
     if (hud.knobBank == KnobBankMode::MidiSeq && !isMidiSeqActive(hud)) {
+        return;
+    }
+    if (hud.knobBank == KnobBankMode::KeyLoop && !isKeyLoopLoaded(hud.keyLoopState)) {
         return;
     }
 

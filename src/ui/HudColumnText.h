@@ -87,6 +87,7 @@ constexpr bool isColumnSpotlightMode(const HudState& hud) noexcept {
            hud.mode == HudMode::Amplitude || hud.mode == HudMode::Panning ||
            hud.mode == HudMode::VoiceGate || hud.mode == HudMode::VoicePressure ||
            hud.mode == HudMode::VoiceLfo || hud.mode == HudMode::MidiSeq ||
+           hud.mode == HudMode::KeyLoop ||
            (hud.mode == HudMode::KeyboardPlay && isPerOscKnobBank(hud.knobBank));
 }
 
@@ -213,6 +214,66 @@ inline void formatHeaderPanMode(const EngineControlState& control, const HudStat
         return;
     }
     appendStr(rightText, 0u, rightCap, control.global.monoCollapse ? "MONO" : "STEREO");
+}
+
+inline void formatHeaderDutyOrDrift(const EngineControlState& control, const HudState& hud,
+                                    const LfoSignalArray& lfoOutput, uint8_t stutterGateMask,
+                                    bool isDrift, char* leftMain, size_t mainCap, char* leftSuffix,
+                                    size_t suffixCap, char* rightText, size_t rightCap) noexcept {
+    appendStr(leftMain, 0u, mainCap, isDrift ? "DRIFT" : "DUTY");
+    const auto livePwAt = [&](size_t vi) noexcept {
+        return computeLiveVoicePulseWidth(control.voices[vi], lfoOutput[lfoBankIndex(vi, 0u)],
+                                          lfoOutput[lfoBankIndex(vi, 1u)],
+                                          control.keyMod.voicePwDelta[vi]);
+    };
+    if (hud.focusedKnob < kNumOscillators) {
+        const uint8_t kv = hud.focusedKnob & 3u;
+        size_t lp = appendStr(leftSuffix, 0u, suffixCap, " OSC ");
+        appendUInt(leftSuffix, lp, suffixCap, static_cast<uint32_t>(kv + 1u));
+        if (evaluateVoiceCircuit(control, kv, stutterGateMask).muteBlend >= 0.999f) {
+            appendStr(rightText, 0u, rightCap, "MUTED");
+        } else if (isDrift) {
+            appendStr(rightText, 0u, rightCap,
+                      (control.voices[kv].drift <= 0.004f) ? "LOCKED" : "ANALOG 1/F");
+        } else {
+            appendStr(rightText, 0u, rightCap,
+                      (absf(livePwAt(kv) - 0.50f) <= 0.015f) ? "SQUARE" : "PULSE");
+        }
+        return;
+    }
+    if (hud.freqPageOpen) {
+        appendStr(rightText, 0u, rightCap, isDrift ? "3 / 3" : "2 / 3");
+        return;
+    }
+    bool anyActive = false;
+    bool anyEngaged = false;
+    for (size_t vi = 0u; vi < kNumOscillators; ++vi) {
+        if (evaluateVoiceCircuit(control, vi, stutterGateMask).muteBlend < 0.999f) {
+            anyActive = true;
+            const bool eng = isDrift ? (control.voices[vi].drift > 0.004f)
+                                     : (absf(livePwAt(vi) - 0.50f) > 0.015f);
+            if (eng) {
+                anyEngaged = true;
+            }
+        }
+    }
+    appendStr(rightText, 0u, rightCap,
+              !anyActive ? "MUTED"
+                         : (isDrift ? (anyEngaged ? "ANALOG 1/F" : "LOCKED")
+                                    : (anyEngaged ? "PULSE" : "SQUARE")));
+}
+
+inline void formatHeaderFilterStatus(const HudState& hud, char* leftMain, size_t mainCap,
+                                     char* leftSuffix, size_t suffixCap, char* rightText,
+                                     size_t rightCap, bool& outIsStepBadge) noexcept {
+    const uint8_t fv = hud.fxVoiceFocus & 3u;
+    appendStr(leftMain, 0u, mainCap, "FILTER");
+    size_t p = appendStr(leftSuffix, 0u, suffixCap, " OSC ");
+    appendUInt(leftSuffix, p, suffixCap, static_cast<uint32_t>(fv + 1u));
+    outIsStepBadge = true;
+    size_t rp = appendUInt(rightText, 0u, rightCap, static_cast<uint32_t>(fv + 1u));
+    rp = appendStr(rightText, rp, rightCap, " / ");
+    appendUInt(rightText, rp, rightCap, static_cast<uint32_t>(kNumOscillators));
 }
 
 inline void formatColumnRoleAndValue(const EngineControlState& control, const HudState& hud,
@@ -370,15 +431,20 @@ inline void formatColumnRoleAndValue(const EngineControlState& control, const Hu
             }
         } else if (k == 1u) {
             appendStr(roleLbl, 0u, roleCap, "CH");
-            const uint8_t ch = (hud.config.midiChannel <= 16u) ? hud.config.midiChannel : 0u;
-            if (nm == MidiNoteMode::FourChGate) {
-                const uint32_t baseCh = (ch == 0u) ? 1u : static_cast<uint32_t>(ch);
-                const uint32_t endCh = ((baseCh + 2u) % 16u) + 1u;
-                size_t p = appendUInt(valStr, 0u, valCap, baseCh);
-                p = appendStr(valStr, p, valCap, "-");
-                appendUInt(valStr, p, valCap, endCh);
+            if (nm == MidiNoteMode::ClockOnly) {
+                outGlobal.disabled = true;
+                appendStr(valStr, 0u, valCap, "--");
             } else {
-                appendStr(valStr, 0u, valCap, kMidiChannelLabels[ch]);
+                const uint8_t ch = (hud.config.midiChannel <= 16u) ? hud.config.midiChannel : 0u;
+                if (nm == MidiNoteMode::FourChGate) {
+                    const uint32_t baseCh = (ch == 0u) ? 1u : static_cast<uint32_t>(ch);
+                    const uint32_t endCh = ((baseCh + 2u) % 16u) + 1u;
+                    size_t p = appendUInt(valStr, 0u, valCap, baseCh);
+                    p = appendStr(valStr, p, valCap, "-");
+                    appendUInt(valStr, p, valCap, endCh);
+                } else {
+                    appendStr(valStr, 0u, valCap, kMidiChannelLabels[ch]);
+                }
             }
         } else if (k == 2u) {
             appendStr(roleLbl, 0u, roleCap, "CLOCK");
@@ -387,6 +453,23 @@ inline void formatColumnRoleAndValue(const EngineControlState& control, const Hu
         } else {
             appendStr(roleLbl, 0u, roleCap, "RUN/STOP");
             appendStr(valStr, 0u, valCap, midiTransportShortLabel(hud.config.midiTransport));
+        }
+        break;
+    }
+    case KnobBankMode::KeyLoop: {
+        if (k == 0u) {
+            appendStr(roleLbl, 0u, roleCap, "START");
+            formatKeyLoopPointSec(valStr, valCap, hud.keyLoopStartMs);
+        } else if (k == 1u) {
+            appendStr(roleLbl, 0u, roleCap, "SPEED");
+            outGlobal.bipolar = true;
+            formatKeyLoopSpeed(valStr, valCap, hud.keyLoopClockSynced, hud.keyLoopSpeedU8);
+        } else if (k == 2u) {
+            appendStr(roleLbl, 0u, roleCap, "QUANTIZE");
+            formatPercent(valStr, valCap, static_cast<float>(hud.keyLoopQuantPct) * 0.01f);
+        } else {
+            appendStr(roleLbl, 0u, roleCap, "END");
+            formatKeyLoopPointSec(valStr, valCap, hud.keyLoopEndMs);
         }
         break;
     }

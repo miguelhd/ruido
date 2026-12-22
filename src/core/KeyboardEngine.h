@@ -23,6 +23,7 @@ class KeyboardEngine {
     KeyboardModel model() const noexcept { return model_; }
     void setModel(KeyboardModel nextModel) noexcept;
     void syncConfig(const GlobalConfigState& config) noexcept;
+    void setMidiClockSynced(bool synced) noexcept { midiClockSynced_ = synced; }
 
     void setBlackGate(BlackKeyId key, bool pressed) noexcept;
     void setBlackPressure(BlackKeyId key, float pressure) noexcept;
@@ -102,7 +103,45 @@ class KeyboardEngine {
         };
     }
 
-    // Evaluate non-destructive DSP overlay & HUD telemetry from live + HOLD-latched pressures.
+    // Export live unshifted physical finger pressures across the 20 left-bay analog pads (`0..7` =
+    // `OP1..GLO`, `8..19` = `Keys 1..12`), ignoring `LATCH` and `SHIFT`-swallowed presses.
+    void
+    exportPhysicalPadPressuresQ8(std::array<uint8_t, kNumTopMacroKeys + kMuteWhiteKeyBase>& out,
+                                 uint32_t& outHeldPadMask20) const noexcept {
+        out.fill(0u);
+        outHeldPadMask20 = 0u;
+        if (isShiftHeld()) {
+            return;
+        }
+        for (size_t i = 0u; i < kNumTopMacroKeys; ++i) {
+            const uint16_t bit = static_cast<uint16_t>(1u << i);
+            if (isBlackHeld(i) && (shiftSwallowedBlackMask_ & bit) == 0u) {
+                out[i] = static_cast<uint8_t>(
+                    (static_cast<uint32_t>(blackPressureQ16_[i]) * 255u + 32767u) / 65535u);
+                outHeldPadMask20 |= (1u << i);
+            }
+        }
+        for (size_t w = 0u; w < kMuteWhiteKeyBase; ++w) {
+            const uint16_t bit = static_cast<uint16_t>(1u << w);
+            if (isWhiteHeld(w) && (shiftSwallowedWhiteMask_ & bit) == 0u) {
+                out[kNumTopMacroKeys + w] = static_cast<uint8_t>(
+                    (static_cast<uint32_t>(whitePressureQ16_[w]) * 255u + 32767u) / 65535u);
+                outHeldPadMask20 |= (1u << (kNumTopMacroKeys + w));
+            }
+        }
+    }
+
+    void setLoopPadOverlay(const std::array<uint16_t, kNumTopMacroKeys>& blackQ16,
+                           const std::array<uint16_t, kMuteWhiteKeyBase>& whiteQ16,
+                           uint16_t blackMask, uint16_t whiteMask) noexcept {
+        loopBlackPressureQ16_ = blackQ16;
+        loopWhitePressureQ16_ = whiteQ16;
+        loopBlackMask_ = static_cast<uint16_t>(blackMask & 0x00FFu);
+        loopWhiteMask_ = static_cast<uint16_t>(whiteMask & 0x0FFFu);
+    }
+
+    // Evaluate non-destructive DSP overlay & HUD telemetry from live + HOLD-latched + loop
+    // pressures.
     void evaluate(EngineControlState& state, HudState& hud) const noexcept;
 
     // Advance wipe animation & choreograph all 42 device LEDs (27 keys + 14 top panel switches).
@@ -111,6 +150,19 @@ class KeyboardEngine {
                                LedState& outLeds) noexcept;
 
   private:
+    struct EffectiveInputBufs {
+        std::array<bool, kNumBlackKeys> blackHeld{};
+        std::array<bool, kNumWhiteKeys> whiteHeld{};
+        std::array<float, kNumBlackKeys> blackPress{};
+        std::array<float, kNumWhiteKeys> whitePress{};
+        std::array<uint16_t, kNumBlackKeys> blackSeq{};
+        std::array<uint16_t, kNumWhiteKeys> whiteSeq{};
+        uint16_t blackMask = 0u;
+        uint16_t whiteMask = 0u;
+        uint8_t muteHeld = 0u;
+        uint8_t soloHeld = 0u;
+    };
+
     bool isBlackHeld(size_t idx) const noexcept {
         return (heldBlackMask_ & static_cast<uint16_t>(1u << idx)) != 0u;
     }
@@ -120,14 +172,7 @@ class KeyboardEngine {
     uint16_t nextPressSeq() noexcept;
     void onBlackRisingEdge(size_t idx) noexcept;
     void onWhiteRisingEdge(uint8_t whiteIdx) noexcept;
-    void buildEffectiveInput(std::array<bool, kNumBlackKeys>& effBlackHeld,
-                             std::array<bool, kNumWhiteKeys>& effWhiteHeld,
-                             std::array<float, kNumBlackKeys>& effBlackPress,
-                             std::array<float, kNumWhiteKeys>& effWhitePress,
-                             std::array<uint16_t, kNumBlackKeys>& effBlackSeq,
-                             std::array<uint16_t, kNumWhiteKeys>& effWhiteSeq,
-                             uint16_t& outEffBlackMask, uint16_t& outEffWhiteMask,
-                             uint8_t& outMuteHeld, uint8_t& outSoloHeld) const noexcept;
+    void buildEffectiveInput(EffectiveInputBufs& out) const noexcept;
 
     KeyboardModel model_ = KeyboardModel::LiveMixer;
     std::array<uint16_t, kNumBlackKeys> blackPressureQ16_{};
@@ -137,8 +182,12 @@ class KeyboardEngine {
 
     std::array<uint16_t, kNumTopMacroKeys> latchedBlackPressureQ16_{};
     std::array<uint16_t, kMuteWhiteKeyBase> latchedWhitePressureQ16_{};
+    std::array<uint16_t, kNumTopMacroKeys> loopBlackPressureQ16_{};
+    std::array<uint16_t, kMuteWhiteKeyBase> loopWhitePressureQ16_{};
     uint16_t latchedBlackMask_ = 0u;
     uint16_t latchedWhiteMask_ = 0u;
+    uint16_t loopBlackMask_ = 0u;
+    uint16_t loopWhiteMask_ = 0u;
     uint16_t repressBlackMask_ = 0u;
     uint16_t repressWhiteMask_ = 0u;
 
@@ -155,6 +204,7 @@ class KeyboardEngine {
     bool holdActive_ = false;
     bool holdToggledEvent_ = false;
     bool tapTempoEvent_ = false;
+    bool midiClockSynced_ = false;
 
     KeyboardLatchState latch_{};
     GlobalConfigState config_{};
