@@ -1,4 +1,5 @@
 #include "core/DspMath.h"
+#include "core/FilterModMath.h"
 #include "core/KeyboardModel.h"
 #include "core/LfoMath.h"
 #include "core/VoiceCircuit.h"
@@ -163,7 +164,7 @@ void evaluateLiveMixerModel(const KeyboardInputView& in, EngineControlState& sta
         constexpr size_t kIdx = static_cast<size_t>(BlackKeyId::Op5);
         const float p = clampf(in.blackPressure[kIdx], 0.0f, 1.0f);
         mod.masterHpfSweep = p;
-        const float cutoffHz = 20.0f * fastExp2(7.32f * p);
+        const float cutoffHz = evalMasterHpfFloorHz(p);
         punch.note(in.blackPressSeq[kIdx], KeyPunchKind::HighPass, 0u, cutoffHz);
     }
 

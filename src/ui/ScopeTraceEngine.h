@@ -64,7 +64,6 @@ class ScopeTraceEngine {
     const std::array<CompactScopeSample, kHistorySize>& rawHistory() const noexcept {
         return history_;
     }
-    float busPresence() const noexcept { return busPresenceSmooth_; }
     const std::array<float, kNumOscillators>& voicePresence() const noexcept {
         return voicePresenceSmooth_;
     }

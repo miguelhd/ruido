@@ -162,6 +162,8 @@ int main() {
     @autoreleasepool {
         const BakedFont small =
             bakeFont(@"HelveticaNeue-Medium", 10.0, 13, 3, "kFontSansSmall");
+        const BakedFont sub =
+            bakeFont(@"HelveticaNeue-Medium", 11.5, 15, 3, "kFontSansSub");
         const BakedFont medium =
             bakeFont(@"HelveticaNeue-Medium", 13.0, 16, 3, "kFontSansMedium");
         const BakedFont bold =
@@ -170,7 +172,7 @@ int main() {
         std::printf("#pragma once\n\n// clang-format off\n\n");
         std::printf("#include <cstddef>\n#include <cstdint>\n\n");
         std::printf("namespace ruido {\n\n");
-        std::printf("// 4-bit grayscale anti-aliased Helvetica Neue Medium ROM font tables.\n");
+        std::printf("// 4-bit grayscale anti-aliased Helvetica Neue ROM font tables.\n");
         std::printf("// Pre-rasterized offline (`tools/bake_font.mm`); 0 bytes SRAM.\n\n");
         std::printf("struct GlyphMetrics {\n");
         std::printf("    uint8_t width;\n");
@@ -187,6 +189,7 @@ int main() {
         std::printf("};\n\n");
 
         emitFontStruct(small);
+        emitFontStruct(sub);
         emitFontStruct(medium);
         emitFontStruct(bold);
 
@@ -255,10 +258,10 @@ int main() {
         std::printf("} // namespace ruido\n");
 
         std::fprintf(stderr,
-                     "Baked kFontSansSmall (%zu B) + kFontSansMedium (%zu B) + "
-                     "kFontSansBold (%zu B)\n",
-                     small.packedNibbles.size(), medium.packedNibbles.size(),
-                     bold.packedNibbles.size());
+                     "Baked kFontSansSmall (%zu B) + kFontSansSub (%zu B) + "
+                     "kFontSansMedium (%zu B) + kFontSansBold (%zu B)\n",
+                     small.packedNibbles.size(), sub.packedNibbles.size(),
+                     medium.packedNibbles.size(), bold.packedNibbles.size());
     }
     return 0;
 }

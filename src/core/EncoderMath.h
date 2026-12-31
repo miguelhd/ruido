@@ -457,18 +457,4 @@ inline void applyVoiceLfoKnobDelta(VoiceParams& vp, size_t subIdx, uint8_t knobI
     }
 }
 
-inline void toggleVoiceMuteGate(VoiceParams& vp) noexcept {
-    const bool lfoAmpActive =
-        ((vp.lfoTarget == LfoTarget::Amplitude) && (vp.lfoDepth > kSilentAmpThreshold)) ||
-        ((vp.lfoBTarget == LfoTarget::Amplitude) && (vp.lfoBDepth > kSilentAmpThreshold));
-    if (!vp.muted && vp.amplitude <= kSilentAmpThreshold && !lfoAmpActive) {
-        vp.amplitude = kDefaultVoiceAmp;
-    } else {
-        vp.muted = !vp.muted;
-        if (!vp.muted && vp.amplitude <= 0.01f && !lfoAmpActive) {
-            vp.amplitude = kDefaultVoiceAmp;
-        }
-    }
-}
-
 } // namespace ruido

@@ -89,7 +89,6 @@ class SnapshotBank {
     bool isDirty() const noexcept { return dirty_; }
     bool isTransitioning() const noexcept { return latchGliding_ || momentaryActive_; }
     float morphPosition() const noexcept { return morphPos_; }
-    float visualLoopPhase() const noexcept { return visualLoopPhase_; }
     const std::array<float, kNumSnapshots>& slotWeights() const noexcept { return slotWeights_; }
     const PatchSnapshot& slotBinary(size_t idx) const noexcept { return slots_[idx & 3u]; }
 
@@ -122,6 +121,10 @@ class SnapshotBank {
 
     // Endless circular 1 -> 2 -> 3 -> 4 -> 1 morph via left PRESETS encoder across all models.
     bool morphByEncoder(int32_t ticks, KnobRate rate, EngineControlState& state) noexcept;
+
+    // Direct normalized [0.0, 1.0] 360-deg circular morph across occupied Scenes 1->2->3->4->1
+    // (external MIDI CC 87 fader / rotary knob with plateau snap at pure Scene nodes).
+    bool morphToNormalized01(float pos01, EngineControlState& state) noexcept;
 
     // Update LIVE MIXER Keys 9-12 gate/pressure state (Latching glide/blend or Momentary morph).
     bool onSnapKeysChanged(const std::array<bool, kNumSnapshots>& held,

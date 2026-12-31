@@ -1,65 +1,36 @@
 # Ruido
 
-**Ruido** is a custom, **4-oscillator Schmitt-trigger drone synthesizer firmware** for the **M-VAVE FM-1** (`JieLi AC791N / pi32v2`), engineered specifically as a raw, harmonically rich stereo sound source for external guitar pedals and Eurorack modular systems.
+4-oscillator drone and noise instrument firmware for the **M-VAVE FM-1** (`FM-1_312`), with overdrive, dual resonant filters, 8 LFOs, scene morphing, pressure-sensitive keybed effects, a pressure looper, a random patch generator, and external MIDI control. Built as a dry stereo source for live performance, FX pedals, and modular rigs, with analog TRS and USB-C audio.
 
-**User Guide:** [noisexrecords.com/ruido](https://noisexrecords.com/ruido)
+**Install Firmware:** [thefirmwarehub.com/firmware/ruido](https://thefirmwarehub.com/firmware/ruido/)
 
-## Core Pillars
+## Documentation
 
-1. **Sound Quality First:** Unified `4x` oversampled (`176.47 kHz` -> `~44.1 kHz` base rate) signal path modeling CMOS Schmitt-trigger physics (PolyBLEP edges, RC capacitor tilt, thermal drift, and shared power-rail threshold coupling) feeding four dedicated per-oscillator **Dual Series Sallen-Key (`12 dB/oct HPF -> 12 dB/oct LPF`, `OTA -> Silicon-Clamped`) Zero-Delay Feedback filters** and a nonlinear master summing stage across 3.5 mm TRS analog and **`44.1 / 48 kHz` USB-C digital stereo audio**.
-2. **Stateless UX, 3-Model Pressure Keybed, Key Loop & Modular MIDI:** 1:1 encoder-to-oscillator mapping paired with 3 swappable pressure-sensitive keyboards (**`1/3 LIVE MIXER`**, **`2/3 CIRCUIT LAB`**, and **`3/3 RHYTHM LAB`**), a 20-key pressure performance looper (**`REC KEY LOOP`**), one-tap random patch generator (**`AUTO RUIDO PATCH`**), 5 TRS/USB-C MIDI play modes + live 4-track `SEQ` note monitor & phase-locked MIDI clock sync, and 42-channel varibright LED modulation.
-3. **Always-On Acoustic Visuals:** `240x240` CRT-style rising-edge-triggered oscilloscope rendered continuously via scanline strip compositing, with translucent parameter overlays.
+- [User Guide](https://noisexrecords.com/ruido)
+- [Changelog](CHANGELOG.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Technical Architecture](docs/ARCHITECTURE.md)
+- [External MIDI Map](docs/MIDI_CONTROLLERS.md)
+- [MIDI Controller Templates](docs/assets/midi/README.md)
 
-## Repository Layout
-
-```text
-Ruido/
-├── docs/
-│   ├── assets/            # Hardware faceplate reference (fm1-front-panel.png)
-│   ├── ARCHITECTURE.md    # Hardware specs, dual-core split, DSP pipeline & memory budgets
-│   └── ROADMAP.md         # Phased milestones & verification plan
-├── src/                   # 100% platform-agnostic C++17 engine (zero OS/SDK headers)
-│   ├── core/              # Shared lock-free state, parameter slews, HAL interface, fixed types
-│   ├── dsp/               # 4x oversampled Schmitt oscillators, ZDF filters, decimator
-│   └── ui/                # 240x240 RGB565 scanline strip compositor, scope & varibright LED logic
-├── platforms/             # Thin target-specific hardware wrappers
-│   ├── sim/               # Native macOS / WebAssembly simulator (real-time audio + 240x240 UI)
-│   └── fm1/               # M-VAVE FM-1 target (Felucca / Dinghy HAL, fm1_cpu1 SRAM DSP, SARADC, .fwsc)
-├── tests/                 # Headless DSP, UI, controller & Wasm verification suites
-└── tools/                 # Build scripts, Docker pi32v2 cross-compiler & SysEx flashing utilities
-```
-
-## Quick Start
+## Simulator & Tests
 
 ```bash
-# Run hygiene, DSP, UI, macOS CoreAudio headless, and Wasm V8 verification suites
-make test
-
-# Launch the bit-identical browser simulator at http://127.0.0.1:8080
-make serve
+make test    # Run DSP, UI, macOS, and Wasm tests
+make serve   # Start browser simulator at http://127.0.0.1:8080
 ```
 
-## Building & Flashing M-VAVE FM-1 Hardware (`FM-1_312`)
+## Building & Flashing from Source
 
 ```bash
-# 1. One-time reproducible linux/amd64 toolchain + fm1-emu Docker image (~450 MB)
-make fm1-image
-
-# 2. Compile build/fm1/ruido.fwsc and run all 5 offline fm1-emu anti-brick & NVS gates
-make fm1-check
-
-# 3. Verify USB-MIDI connection (read-only) and flash over app-only FELUCCA-LOADER-1
-make fm1-info
-make fm1-flash
+make fm1-image   # Build Docker toolchain + emulator image (one-time)
+make fm1-check   # Compile build/fm1/ruido.fwsc and run hardware emulator checks
+make fm1-info    # Check USB-MIDI connection
+make fm1-flash   # Flash firmware over USB-MIDI
 ```
 
-- **USB Rescue Mode (`Hold OCT-`):** Holding **`OCT-`** while powering on the FM-1 enters standalone USB-MIDI rescue mode before any synthesis or `Core 1` code runs, so an interrupted update can always be resumed with `make fm1-flash`.
-
-## Documentation Index
-
-- **[Technical Architecture](docs/ARCHITECTURE.md)** — Hardware specs, `176.47 kHz` DSP graph, scanline UI renderer, and SRAM/Flash budgets.
-- **[Development Roadmap](docs/ROADMAP.md)** — Step-by-step build and hardware bring-up plan.
+Hold `OCT-` while powering on the FM-1 to enter USB rescue mode if an update is interrupted.
 
 ## License
 
-Ruido is licensed under the **GNU General Public License v3.0 only (`GPL-3.0-only`)** — see **[LICENSE](LICENSE)** and **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** for full license terms, third-party attributions, and trademark disclaimers.
+`GPL-3.0-only`. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -9,24 +9,25 @@
 #include "core/LfoMath.h"
 #include "core/VoiceCircuit.h"
 #include "ui/BootIntroData.h"
-#include "ui/FontSansAA.h"
+#include "ui/GraphStyle.h"
 #include "ui/HudColumnText.h"
 #include "ui/HudFormat.h"
 #include "ui/HudKeybedView.h"
+#include "ui/TypographyStyle.h"
 
 namespace ruido {
 
 namespace {
 
 constexpr int minHeaderBarSlotWidth(const HudState& hud) noexcept {
-    constexpr int kPctSlotW = measureSansText(kFontSansMedium, "100%", 0);
-    constexpr int kBpmSlotW = measureSansText(kFontSansMedium, "9999 BPM", 0);
-    constexpr int kBpmExtSlotW = measureSansText(kFontSansMedium, "999 BPM EXT", 0);
-    constexpr int kBpmMultExtSlotW = measureSansText(kFontSansMedium, "9999 BPM EXT", 0);
+    constexpr int kPctSlotW = measureSansText(kTypoDataFont, "100%", 0);
+    constexpr int kBpmSlotW = measureSansText(kTypoDataFont, "9999 BPM", 0);
+    constexpr int kBpmExtSlotW = measureSansText(kTypoDataFont, "999 BPM EXT", 0);
+    constexpr int kBpmMultExtSlotW = measureSansText(kTypoDataFont, "9999 BPM EXT", 0);
     constexpr int kScopeSlotW = []() constexpr noexcept {
         int maxW = 0;
         for (uint8_t i = 0u; i < static_cast<uint8_t>(ScopeTimebase::Count); ++i) {
-            const int w = measureSansText(kFontSansMedium,
+            const int w = measureSansText(kTypoDataFont,
                                           scopeTimebaseLabel(static_cast<ScopeTimebase>(i)), 0);
             if (w > maxW) {
                 maxW = w;
@@ -38,7 +39,6 @@ constexpr int minHeaderBarSlotWidth(const HudState& hud) noexcept {
     switch (hud.mode) {
     case HudMode::MasterLevel:
     case HudMode::RailCoupling:
-    case HudMode::VoicePressure:
         return kPctSlotW;
     case HudMode::MasterTempo:
         return hud.midiClockSynced ? kBpmExtSlotW : kBpmSlotW;
@@ -54,23 +54,23 @@ constexpr int minHeaderBarSlotWidth(const HudState& hud) noexcept {
         case PunchReadoutKind::Percent:
             return kPctSlotW;
         case PunchReadoutKind::SubOctave:
-            return measureSansText(kFontSansMedium, "-2.0 OCT", 0);
+            return measureSansText(kTypoDataFont, "-2.0 OCT", 0);
         case PunchReadoutKind::PosOctave:
-            return measureSansText(kFontSansMedium, "+2.0 OCT", 0);
+            return measureSansText(kTypoDataFont, "+2.0 OCT", 0);
         case PunchReadoutKind::JustRatio:
-            return measureSansText(kFontSansMedium, "9:8", 0);
+            return measureSansText(kTypoDataFont, "9:8", 0);
         case PunchReadoutKind::StutterHz:
-            return measureSansText(kFontSansMedium, "24.0 Hz", 0);
+            return measureSansText(kTypoDataFont, "24.0 Hz", 0);
         case PunchReadoutKind::FoldStages:
-            return measureSansText(kFontSansMedium, "6.2x", 0);
+            return measureSansText(kTypoDataFont, "6.2x", 0);
         case PunchReadoutKind::CrushHz:
-            return measureSansText(kFontSansMedium, "9.9 kHz", 0);
+            return measureSansText(kTypoDataFont, "9.9 kHz", 0);
         case PunchReadoutKind::TurboMult:
-            return measureSansText(kFontSansMedium, "32.0x", 0);
+            return measureSansText(kTypoDataFont, "32.0x", 0);
         case PunchReadoutKind::ClockDiv:
-            return measureSansText(kFontSansMedium, "X8", 0);
+            return measureSansText(kTypoDataFont, "X8", 0);
         case PunchReadoutKind::EuclidHits:
-            return measureSansText(kFontSansMedium, "16/16", 0);
+            return measureSansText(kTypoDataFont, "16/16", 0);
         case PunchReadoutKind::TempoBpm:
             return hud.midiClockSynced ? kBpmMultExtSlotW : kBpmSlotW;
         case PunchReadoutKind::TapBpm:
@@ -150,18 +150,15 @@ void compositeIdlePeakMeters(const MonoStripCanvas& idleCv, float smoothedPeakL,
 
 void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
                       const HudState& hud, const LfoSignalArray& lfoOutput, uint8_t stutterGateMask,
-                      float finePhase, float coarsePhase, float rhythmPhase01) noexcept {
-    (void)rhythmPhase01;
+                      float finePhase, float coarsePhase) noexcept {
     out = PreparedHudHeader{};
     if (hud.mode == HudMode::None) {
         return;
     }
-    const uint8_t v = hud.focusedVoice & 3u;
     float headerBarNorm = 0.0f;
     float voiceLiveHz = 0.0f;
     out.minBarSlotW = static_cast<int16_t>(minHeaderBarSlotWidth(hud));
 
-    const float hdrPitchMode = control.global.pitchPressureMode ? 1.0f : 0.0f;
     const auto voiceAud = [&](size_t vi) noexcept {
         return evaluateVoiceCircuit(control, vi, stutterGateMask);
     };
@@ -179,11 +176,9 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
             const uint8_t kv = hud.focusedKnob & 3u;
             size_t lp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
             appendUInt(out.leftSuffix, lp, sizeof(out.leftSuffix), static_cast<uint32_t>(kv + 1u));
-            const float pitchMul = computeVoicePitchRatio(control.voicePressure[kv], hdrPitchMode);
-            const float liveHz = computeLiveVoicePitchHz(
+            voiceLiveHz = computeLiveVoicePitchHz(
                 control.voices[kv], lfoOutput[lfoBankIndex(kv, 0u)],
                 lfoOutput[lfoBankIndex(kv, 1u)], control.midi.voiceFreqHz[kv]);
-            voiceLiveHz = liveHz * pitchMul;
             appendPrecisionHz(out.rightText, 0u, sizeof(out.rightText), voiceLiveHz);
         } else if (hud.freqPageOpen) {
             appendStr(out.rightText, 0u, sizeof(out.rightText), "1 / 3");
@@ -240,12 +235,15 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
         formatPercent(out.rightText, sizeof(out.rightText), headerBarNorm);
         out.showHeaderBar = true;
         break;
-    case HudMode::RailCoupling:
+    case HudMode::RailCoupling: {
         appendStr(out.leftMain, 0u, sizeof(out.leftMain), "RAIL COUPLING");
-        headerBarNorm = clampf(control.global.circuitCoupling, 0.0f, 1.0f);
+        const float baseCpl = clampf(control.global.circuitCoupling, 0.0f, 1.0f);
+        const float ccCpl = clampf(control.midi.ccRailCoupling, 0.0f, 1.0f);
+        headerBarNorm = clampf(baseCpl + (1.0f - baseCpl) * ccCpl, 0.0f, 1.0f);
         formatPercent(out.rightText, sizeof(out.rightText), headerBarNorm);
         out.showHeaderBar = true;
         break;
+    }
     case HudMode::MasterTempo: {
         appendStr(out.leftMain, 0u, sizeof(out.leftMain), "TEMPO");
         headerBarNorm = normalizeClockBpmLog01(hud.effectiveClockBpm);
@@ -266,45 +264,16 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
         appendStr(out.leftMain, 0u, sizeof(out.leftMain), "FREQUENCY");
         appendStr(out.rightText, 0u, sizeof(out.rightText), "STANDARD");
         break;
-    case HudMode::VoiceGate: {
-        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "GATE");
-        size_t p = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
-        appendUInt(out.leftSuffix, p, sizeof(out.leftSuffix), static_cast<uint32_t>(v + 1u));
-        const VoiceCircuitState ga = voiceAud(v);
-        const char* gateStatus =
-            ga.isMuted ? "MUTED" : ((ga.subAudioBlend >= 0.5f) ? "SUB-AUDIO" : "ACTIVE");
-        appendStr(out.rightText, 0u, sizeof(out.rightText), gateStatus);
-        break;
-    }
-    case HudMode::VoicePressure: {
-        appendStr(out.leftMain, 0u, sizeof(out.leftMain),
-                  control.global.pitchPressureMode ? "PITCH BEND" : "PRESSURE");
-        size_t p = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
-        appendUInt(out.leftSuffix, p, sizeof(out.leftSuffix), static_cast<uint32_t>(v + 1u));
-        headerBarNorm = clampf(control.voicePressure[v], 0.0f, 1.0f);
-        formatPercent(out.rightText, sizeof(out.rightText), headerBarNorm);
-        out.showHeaderBar = true;
-        break;
-    }
     case HudMode::SnapshotSlot:
     case HudMode::SaveArmed:
         formatSnapshotHeader(hud, out.leftMain, sizeof(out.leftMain), out.leftSuffix,
                              sizeof(out.leftSuffix), out.rightText, sizeof(out.rightText),
                              out.showHeaderBar, headerBarNorm, &out.showSceneDots);
         break;
-    case HudMode::OutputRouting:
-        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "OUTPUT ROUTING");
-        appendStr(out.rightText, 0u, sizeof(out.rightText),
-                  control.global.monoCollapse ? "MONO" : "STEREO");
-        break;
     case HudMode::AudioOutput:
         appendStr(out.leftMain, 0u, sizeof(out.leftMain), "AUDIO OUTPUT");
         appendStr(out.rightText, 0u, sizeof(out.rightText),
                   control.global.masterRun ? "ON" : "OFF");
-        break;
-    case HudMode::ScopeFreeze:
-        appendStr(out.leftMain, 0u, sizeof(out.leftMain), "SCOPE FREEZE");
-        appendStr(out.rightText, 0u, sizeof(out.rightText), "HOLDING");
         break;
     case HudMode::KeyHold:
         appendStr(out.leftMain, 0u, sizeof(out.leftMain), "LATCH");
@@ -316,16 +285,16 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
         const uint8_t slot = hud.lfoVoiceFocus & 7u;
         const uint8_t lv = lfoFocusVoice(slot);
         const uint8_t sub = lfoFocusSub(slot);
-        const VoiceParams& lvp = control.voices[lv];
         size_t p =
             appendStr(out.leftMain, 0u, sizeof(out.leftMain), (sub == 0u) ? "LFO A" : "LFO B");
         appendUInt(out.leftMain, p, sizeof(out.leftMain), static_cast<uint32_t>(lv + 1u));
         size_t sp = appendStr(out.leftSuffix, 0u, sizeof(out.leftSuffix), " OSC ");
         appendUInt(out.leftSuffix, sp, sizeof(out.leftSuffix), static_cast<uint32_t>(lv + 1u));
-        const char* lfoRight = (lfoSlotDepth(lvp, sub) <= 0.002f) ? "BYPASSED"
-                               : control.global.masterRun         ? "ACTIVE"
-                                                                  : "AUDIO OFF";
-        appendStr(out.rightText, 0u, sizeof(out.rightText), lfoRight);
+        out.isStepBadgeText = true;
+        size_t rp =
+            appendUInt(out.rightText, 0u, sizeof(out.rightText), static_cast<uint32_t>(slot + 1u));
+        rp = appendStr(out.rightText, rp, sizeof(out.rightText), " / ");
+        appendUInt(out.rightText, rp, sizeof(out.rightText), static_cast<uint32_t>(kNumVoiceLfos));
         break;
     }
     case HudMode::GlobalConfig: {
@@ -345,6 +314,9 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
             appendStr(out.rightText, p, sizeof(out.rightText), kRuidoVersionStr);
             break;
         }
+        case ConfigSubView::Midi:
+            appendStr(out.leftMain, 0u, sizeof(out.leftMain), "MIDI CONFIG");
+            break;
         case ConfigSubView::List:
         default:
             appendStr(out.leftMain, 0u, sizeof(out.leftMain), "GLOBAL CONFIG");
@@ -431,25 +403,25 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
         bool acute0 = false;
         const int xOff0 =
             (out.leftMain[0] != '\0')
-                ? static_cast<int>(kFontSansBold
+                ? static_cast<int>(kTypoScreenTitleFont
                                        .metrics[static_cast<size_t>(
                                            decodeSansGlyphChar(out.leftMain, idx0, acute0) - 32u)]
                                        .xOffset)
                 : 0;
         out.mainX = static_cast<int16_t>(10 - xOff0);
-        const int mainW = measureSansText(kFontSansBold, out.leftMain, 0);
+        const int mainW = measureSansText(kTypoScreenTitleFont, out.leftMain, 0);
         out.leftEndX = static_cast<int16_t>(out.mainX + mainW);
         out.suffixX = out.leftEndX;
         if (out.leftSuffix[0] != '\0') {
-            out.leftEndX = static_cast<int16_t>(out.leftEndX +
-                                                measureSansText(kFontSansBold, out.leftSuffix, 0));
+            out.leftEndX = static_cast<int16_t>(
+                out.leftEndX + measureSansText(kTypoScreenTitleFont, out.leftSuffix, 0));
         } else if (out.showSceneDots) {
             out.leftEndX = static_cast<int16_t>(out.leftEndX + 29);
         }
     }
 
     if (out.showHeaderBar) {
-        out.rightTxtW = static_cast<int16_t>(measureSansText(kFontSansMedium, out.rightText, 0));
+        out.rightTxtW = static_cast<int16_t>(measureSansText(kTypoDataFont, out.rightText, 0));
     }
 
     const float fLin = clampf(finePhase, 0.0f, 1.0f);
@@ -474,17 +446,17 @@ void prepareHudHeader(PreparedHudHeader& out, const EngineControlState& control,
                 appendPrecisionHz(valBuf, 0u, sizeof(valBuf), voiceLiveHz);
             }
         } else if ((out.showHeaderBar || isSnapHdr) && out.rightText[0] != '\0') {
-            const int candValW = measureSansText(kFontSansSmall, out.rightText, 0);
-            const int candBadgeW = measureSansText(kFontSansSmall, badgeStr, 0);
+            const int candValW = measureSansText(kTypoLabelFont, out.rightText, 0);
+            const int candBadgeW = measureSansText(kTypoLabelFont, badgeStr, 0);
             if ((230 - candValW - 8 - candBadgeW) >= (out.leftEndX + 8)) {
                 appendStr(valBuf, 0u, sizeof(valBuf), out.rightText);
             }
         }
         if (valBuf[0] != '\0') {
-            valW = static_cast<int16_t>(measureSansText(kFontSansSmall, valBuf, 0));
+            valW = static_cast<int16_t>(measureSansText(kTypoLabelFont, valBuf, 0));
         }
         badgeTrk = 0;
-        badgeW = static_cast<int16_t>(measureSansText(kFontSansSmall, badgeStr, badgeTrk));
+        badgeW = static_cast<int16_t>(measureSansText(kTypoLabelFont, badgeStr, badgeTrk));
     };
 
     prepRateBadge("FINE", false, fLin, out.fineRateVal, out.fineValW, out.fineBadgeTrk,
@@ -500,10 +472,18 @@ void compositeTopHeaderStrip(const MonoStripCanvas& cv, const PreparedHudHeader&
         return;
     }
 
+    const uint8_t subMaster8 =
+        (prep.subFocusAlpha8 >= 255u)
+            ? cv.masterAlpha8
+            : static_cast<uint8_t>(
+                  (static_cast<uint32_t>(cv.masterAlpha8) * prep.subFocusAlpha8 + 127u) / 255u);
+    const MonoStripCanvas subCv{cv.lum, cv.y0, cv.y1, subMaster8};
+
     if (prep.isRuidoAbout) {
         drawHeaderRuidoWordmark(cv, 10, 5);
     } else {
-        cv.drawSans(kFontSansBold, prep.mainX, 6, prep.leftMain, 255u, 0);
+        cv.drawSans(kTypoScreenTitleFont, prep.mainX, kTypoHeaderY, prep.leftMain, kTypoActiveLum,
+                    0);
         if (prep.showSceneDots && prep.leftSuffix[0] == '\0') {
             const float dialCx = static_cast<float>(prep.suffixX) + 15.0f;
             constexpr float kDialRadiusPx = 12.5f;
@@ -524,17 +504,20 @@ void compositeTopHeaderStrip(const MonoStripCanvas& cv, const PreparedHudHeader&
                 const float limb = cosA * (0.35f + 0.65f * cosA);
                 const bool occ = (hud.snapshotOccupiedMask & (1u << s)) != 0u;
                 const float focus = cosA * cosA;
-                const float baseLum = occ ? (116.0f + 98.0f * focus * focus) : 64.0f;
+                const float baseLum =
+                    occ ? (static_cast<float>(kTypoFooterLum) + 96.0f * focus * focus)
+                        : static_cast<float>(kTypoMutedFloorLum);
                 const auto lum8 = static_cast<uint8_t>(clampf(baseLum * limb + 0.5f, 0.0f, 255.0f));
                 if (lum8 < 6u) {
                     continue;
                 }
-                cv.drawSansCharScaledX(kFontSansBold, static_cast<char>('1' + s),
-                                       dialCx + kDialRadiusPx * sinA, 6, 0.38f + 0.62f * cosA,
-                                       lum8);
+                cv.drawSansCharScaledX(kTypoScreenTitleFont, static_cast<char>('1' + s),
+                                       dialCx + kDialRadiusPx * sinA, kTypoHeaderY,
+                                       0.38f + 0.62f * cosA, lum8);
             }
-        } else if (prep.leftSuffix[0] != '\0') {
-            cv.drawSans(kFontSansBold, prep.suffixX, 6, prep.leftSuffix, 118u, 0);
+        } else if (prep.leftSuffix[0] != '\0' && subMaster8 > 0u) {
+            subCv.drawSans(kTypoScreenTitleFont, prep.suffixX, kTypoHeaderY, prep.leftSuffix,
+                           kTypoFooterLum, 0);
         }
     }
 
@@ -562,23 +545,40 @@ void compositeTopHeaderStrip(const MonoStripCanvas& cv, const PreparedHudHeader&
                     dstCv.drawOpticalBead(cx, kDotY, 0.48f + 0.52f * w, 1.45f + 0.70f * w);
                 }
             }
+            if (hud.pickupAlphaQ8[4] > 0u) {
+                const float ph4 = static_cast<float>(hud.pickupPos7[4] & 0x7Fu) * (4.0f / 127.0f);
+                const float ghostX =
+                    (ph4 <= 3.0f)
+                        ? (kFirstDotX + ph4 * kDotStrideX)
+                        : (kFirstDotX + 3.0f * kDotStrideX - (ph4 - 3.0f) * (3.0f * kDotStrideX));
+                drawPickupFocusDot(dstCv, ghostX, kDotY, hud.pickupAlphaQ8[4],
+                                   hud.pickupTightQ8[4]);
+            }
         } else if (prep.showHeaderBar) {
             const int barTxtW = prep.rightTxtW;
-            dstCv.drawSans(kFontSansMedium, 230 - barTxtW, 6, prep.rightText, 255u, 0);
+            dstCv.drawSans(kTypoDataFont, 230 - barTxtW, kTypoHeaderY, prep.rightText,
+                           kTypoActiveLum, 0);
 
             const int slotW = (barTxtW > prep.minBarSlotW) ? barTxtW : prep.minBarSlotW;
             const float barWf = 34.0f;
             const float barXf = static_cast<float>(230 - slotW - 8) - barWf;
             const float barNorm = clampf(headerBarSmooth, 0.0f, 1.0f);
-            dstCv.drawHorizontalFilament(barXf, barXf + barWf, 13.5f, 42.0f, 0.58f, true);
+            dstCv.drawHorizontalFilament(barXf, barXf + barWf, 13.5f, kHudTrackIdleLum,
+                                         kHudTrackHalfSigma, true);
             if (barNorm > 0.008f) {
-                dstCv.drawHorizontalFilament(barXf, barXf + barNorm * barWf, 13.5f, 225.0f, 0.68f,
-                                             false);
+                dstCv.drawHorizontalFilament(barXf, barXf + barNorm * barWf, 13.5f,
+                                             kHudTrackFillLum, kHudTrackFillHalfSigma, false);
+            }
+            if (hud.pickupAlphaQ8[4] > 0u) {
+                const float pNorm = static_cast<float>(hud.pickupPos7[4] & 0x7Fu) * (1.0f / 127.0f);
+                drawPickupFocusDot(dstCv, barXf + pNorm * barWf, 13.5f, hud.pickupAlphaQ8[4],
+                                   hud.pickupTightQ8[4]);
             }
             dstCv.drawOpticalBead(barXf + barNorm * barWf, 13.5f, 0.95f, 2.1f);
         } else if (prep.rightText[0] != '\0') {
             if (prep.isStepBadgeText) {
-                dstCv.drawSansRight(kFontSansMedium, 230, 6, prep.rightText, 174u, 0);
+                dstCv.drawSansRight(kTypoDataFont, 230, kTypoHeaderY, prep.rightText, kTypoRestLum,
+                                    0);
             } else {
                 drawHeaderSmallRightOrSplit(dstCv, prep.rightText);
             }
@@ -589,17 +589,19 @@ void compositeTopHeaderStrip(const MonoStripCanvas& cv, const PreparedHudHeader&
     const float cLin = clampf(coarsePhase, 0.0f, 1.0f);
     const float maxRateLin = (fLin > cLin) ? fLin : cLin;
     if (maxRateLin <= 0.001f) {
-        drawNormalRight(cv);
+        if (subMaster8 > 0u) {
+            drawNormalRight(subCv);
+        }
         return;
     }
 
-    const auto shapedLayerAlpha8 = [&](float linPhase) noexcept -> uint8_t {
+    const auto shapedLayerAlpha8 = [&](float linPhase, uint8_t master8) noexcept -> uint8_t {
         const float shaped = smoothstep01(clampf((linPhase - 0.24f) * (1.0f / 0.76f), 0.0f, 1.0f));
-        return static_cast<uint8_t>(static_cast<float>(cv.masterAlpha8) * shaped + 0.5f);
+        return static_cast<uint8_t>(static_cast<float>(master8) * shaped + 0.5f);
     };
 
     const float baseLin = (hud.mode == HudMode::KnobRate) ? 0.0f : (1.0f - maxRateLin);
-    const uint8_t baseAlpha8 = shapedLayerAlpha8(baseLin);
+    const uint8_t baseAlpha8 = shapedLayerAlpha8(baseLin, subMaster8);
     if (baseAlpha8 > 0u) {
         const MonoStripCanvas baseCv{cv.lum, cv.y0, cv.y1, baseAlpha8};
         drawNormalRight(baseCv);
@@ -610,19 +612,21 @@ void compositeTopHeaderStrip(const MonoStripCanvas& cv, const PreparedHudHeader&
         if (linPhase <= 0.001f) {
             return;
         }
-        const uint8_t rateAlpha8 = shapedLayerAlpha8(linPhase);
+        const uint8_t rateAlpha8 = shapedLayerAlpha8(linPhase, cv.masterAlpha8);
         int badgeRightX = 230;
         if (rateValBuf[0] != '\0') {
             badgeRightX = 230 - valW - 8;
             if (rateAlpha8 > 0u) {
                 const MonoStripCanvas rateCv{cv.lum, cv.y0, cv.y1, rateAlpha8};
-                rateCv.drawSans(kFontSansSmall, 230 - valW, 7, rateValBuf, 176u, 0);
+                rateCv.drawSans(kTypoLabelFont, 230 - valW, kTypoHeaderSmallY, rateValBuf,
+                                kTypoRestLum, 0);
                 rateCv.drawOpticalBead(static_cast<float>(230 - valW - 4), 13.2f, 0.52f, 0.95f);
             }
         }
         if (rateAlpha8 > 0u) {
             const MonoStripCanvas rateCv{cv.lum, cv.y0, cv.y1, rateAlpha8};
-            rateCv.drawSans(kFontSansSmall, badgeRightX - badgeW, 7, badgeStr, 236u, badgeTrk);
+            rateCv.drawSans(kTypoLabelFont, badgeRightX - badgeW, kTypoHeaderSmallY, badgeStr,
+                            kTypoActiveLum, badgeTrk);
         }
     };
 

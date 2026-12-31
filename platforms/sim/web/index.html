@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>M-VAVE FM-1 Hardware Simulator | Ruido</title>
-  <link rel="stylesheet" href="style.css?v=20261030h">
+  <link rel="stylesheet" href="style.css?v=20261224b">
 </head>
 <body>
   <header class="topbar">
@@ -17,6 +17,7 @@
     </div>
     <div class="topbar-controls">
       <span id="midi-status" class="status-pill">MIDI: Scanning…</span>
+      <a href="midi-test.html" target="_blank" rel="noopener" class="status-pill status-link">MIDI Tester ↗</a>
       <span id="audio-rate" class="status-pill">DSP: Standby (4x OS)</span>
       <button type="button" id="audio-toggle-btn" class="power-btn" aria-pressed="false">
         Start Audio Engine
@@ -185,7 +186,7 @@
             <span class="led-slit" aria-hidden="true"></span><span class="key-legend">POLY</span>
           </button>
 
-          <button type="button" class="silicone-key black-key black-key-tall" style="--slot: 30" data-black="10" aria-label="Black Key 11: Hold Scope Freeze">
+          <button type="button" class="silicone-key black-key black-key-tall" style="--slot: 30" data-black="10" aria-label="Black Key 11: Hold SHIFT">
             <span class="led-slit led-slit-tall" aria-hidden="true"></span>
           </button>
         </div>
@@ -198,49 +199,49 @@
           <span class="reg-dot" style="--dot-slot: 28"></span>
         </div>
 
-        <!-- Bottom Row: 16 White Capsule Keys with Continuous Carbon-Pill Pressure -->
+        <!-- Bottom Row: Left 12 Analog Carbon-Pill Pressure Keys + Right 4 Digital Switches -->
         <div class="white-keys-row">
-          <button type="button" class="silicone-key white-key" data-white="0" aria-pressed="true" aria-label="White Key 1: Osc 1 Gate Toggle"><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key" data-white="1" aria-pressed="true" aria-label="White Key 2: Osc 2 Gate Toggle"><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key" data-white="2" aria-pressed="true" aria-label="White Key 3: Osc 3 Gate Toggle"><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key" data-white="3" aria-pressed="true" aria-label="White Key 4: Osc 4 Gate Toggle"><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="0" aria-label="White Key 1: Filter 1"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="1" aria-label="White Key 2: Filter 2"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="2" aria-label="White Key 3: Filter 3"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="3" aria-label="White Key 4: Filter 4"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
 
-          <button type="button" class="silicone-key white-key pressure-key" data-white="4" aria-label="White Key 5: Osc 1 Pressure Pad"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="5" aria-label="White Key 6: Osc 2 Pressure Pad"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="6" aria-label="White Key 7: Osc 3 Pressure Pad"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="7" aria-label="White Key 8: Osc 4 Pressure Pad"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="4" aria-label="White Key 5: Octave 1"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="5" aria-label="White Key 6: Octave 2"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="6" aria-label="White Key 7: Octave 3"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="7" aria-label="White Key 8: Octave 4"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
 
-          <button type="button" class="silicone-key white-key pressure-key" data-white="8" aria-label="White Key 9: Snapshot Slot 1"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="9" aria-label="White Key 10: Snapshot Slot 2"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="10" aria-label="White Key 11: Snapshot Slot 3"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="11" aria-label="White Key 12: Snapshot Slot 4"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="12" aria-label="White Key 13: Snapshot Slot 5"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="13" aria-label="White Key 14: Snapshot Slot 6"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="14" aria-label="White Key 15: Snapshot Slot 7"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
-          <button type="button" class="silicone-key white-key pressure-key" data-white="15" aria-label="White Key 16: Snapshot Slot 8"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="8" aria-label="White Key 9: Duty 1 / Scene 1"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="9" aria-label="White Key 10: Duty 2 / Scene 2"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="10" aria-label="White Key 11: Duty 3 / Scene 3"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key pressure-key" data-white="11" aria-label="White Key 12: Duty 4 / Scene 4"><span class="pressure-fill" aria-hidden="true"></span><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key" data-white="12" aria-label="White Key 13: Mute 1 / Solo 1"><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key" data-white="13" aria-label="White Key 14: Mute 2 / Solo 2"><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key" data-white="14" aria-label="White Key 15: Mute 3 / Solo 3"><span class="led-slit" aria-hidden="true"></span></button>
+          <button type="button" class="silicone-key white-key" data-white="15" aria-label="White Key 16: Mute 4 / Solo 4"><span class="led-slit" aria-hidden="true"></span></button>
         </div>
       </div>
     </div>
 
     <!-- External Zone Legend (keeps faceplate 100% pure hardware silkscreen) -->
     <div class="zone-strip">
-      <div class="zone-tag zone-pressure"><strong>Keys 1–4</strong> MS-20 Filter / LPG <code>Z X C V</code></div>
-      <div class="zone-tag zone-snaps"><strong>Keys 5–8</strong> Octave <code>A S D F</code> &nbsp;|&nbsp; <strong>Keys 9–12</strong> Scene 1–4</div>
-      <div class="zone-tag zone-mutes"><strong>Keys 13–16</strong> Osc 1–4 Mutes</div>
+      <div class="zone-tag zone-pressure"><strong>Keys 1–4</strong> Filter <code>Z X C V</code></div>
+      <div class="zone-tag zone-snaps"><strong>Keys 5–8</strong> Octave <code>A S D F</code> &nbsp;|&nbsp; <strong>Keys 9–12</strong> Duty / <code>SHIFT</code> Scene <code>R T Y U</code></div>
+      <div class="zone-tag zone-mutes"><strong>Keys 13–16</strong> Mute / <code>SHIFT</code> Solo <code>J K I O</code></div>
     </div>
   </main>
 
   <footer class="bottom-guide">
     <h2>Two-Hand Control Surface &amp; Hardware Auditioning</h2>
     <ul role="list" class="guide-list">
-      <li><strong>Left-Hand Momentary Holds:</strong> Hold <code>G</code> (<code>GLO</code> + <code>SELECT</code> <code>,</code>/<code>.</code> across <code>GLOBAL FREQ · FILTER · LFO · LEVEL · ALL</code>) or <code>0</code> (Scope Freeze) while turning <code>KNOB1–4</code>.</li>
-      <li><strong>Focused Right-Grid Pages (<code>FX</code>, <code>SEL</code>, <code>EDIT</code>, <code>LFO</code> &amp; <code>GLO</code>):</strong> Tap <code>FX</code> (<code>Q</code>) for per-voice <code>2 Hz – 28 kHz</code> MS-20 Dual Filters, tap <code>SEL</code> (<code>W</code>) for 4-lane Binaural Stereo Panning, tap <code>EDIT</code> (<code>E</code>) for 3-mode per-voice parameters (<code>SELECT</code> steps <code>DUTY · DRIFT · LEVEL</code>), tap <code>LFO</code> (<code>L</code>) for dual <code>LFO A/B</code> modulation, or tap right-grid <code>GLO</code> (<code>;</code>) for <code>GLOBAL CONFIG</code>. Tap <code>HOME</code> (<code>H</code> / <code>Esc</code>) anytime to clear overlays.</li>
-      <li><strong>3-Speed Encoders (<code>OCT-</code> / <code>OCT+</code>):</strong> Hold <code>OCT-</code> (<code>[</code> or <code>-</code>) for <strong>FINE</strong> sub-cent tuning, or hold <code>OCT+</code> (<code>]</code> or <code>=</code>) for <strong>COARSE</strong> full-range sweeps across <code>0.05 Hz – 20 kHz</code> in ~1.35 turns — smoothly transitioning the top-right status to <code>FINE</code> / <code>COARSE</code> while keeping the active tool title anchored on the left.</li>
-      <li><strong>Carbon-Pill Expression &amp; USB-MIDI:</strong> Drag upward on <strong>White Keys 5–8</strong> (or scroll wheel / <code>↑↓</code> while holding <code>A S D F</code>) to sweep feral <code>Rev 2 → Korg35</code> MS-20 resonance &amp; cutoff (or Vactrol LPG when muted), or drive via MIDI Notes <code>F3–G5</code> + <code>CC 7 / 16–19 / 70–73</code>.</li>
+      <li><strong><code>20 + 7</code> Keybed &amp; <code>SHIFT</code> (<code>0</code>):</strong> Left <code>20</code> analog carbon-pill pressure keys (<code>OP1–GLO</code> <code>1–6 P G</code> + <code>Keys 1–12</code>) drive live macros across <code>LIVE MIXER</code>, <code>CIRCUIT LAB</code>, and <code>RHYTHM LAB</code>; right <code>7</code> switches provide <code>LATCH</code> (<code>M</code>), <code>TAP</code> (<code>N</code>), <code>SHIFT</code> (<code>0</code>), and <code>MUTE / SOLO 1–4</code> (<code>J K I O</code>).</li>
+      <li><strong>Panel Pages:</strong> Tap <code>HOME</code> (<code>H</code> / <code>Esc</code>) to cycle <code>FREQUENCY · DUTY · DRIFT</code> (or clear any page), <code>FX</code> (<code>Q</code>) for <code>2 Hz – 28 kHz</code> MS-20 Dual Filters, <code>SEL</code> (<code>W</code>) for Keyboard Explorer (<code>1/3..3/3</code>), <code>EDIT</code> (<code>E</code>) for <code>LEVEL · PAN</code>, <code>LFO</code> (<code>L</code>) for dual <code>LFO A1–B4</code>, <code>GLO</code> (<code>;</code>) for <code>GLOBAL CONFIG → MIDI</code>, plus <code>SAVE</code>, <code>ARP</code>, <code>SEQ</code>, and <code>REC</code>.</li>
+      <li><strong>3-Speed Encoders (<code>OCT-</code> / <code>OCT+</code>):</strong> Hold <code>OCT-</code> (<code>[</code> or <code>-</code>) for <strong>FINE</strong> tuning, or hold <code>OCT+</code> (<code>]</code> or <code>=</code>) for <strong>COARSE</strong> full-range sweeps across <code>0.05 Hz – 20 kHz</code>.</li>
+      <li><strong>Carbon-Pill Pressure &amp; WebMIDI:</strong> Drag upward on any of the 20 left-bay pressure pads (or scroll wheel / <code>↑↓</code> while holding a key) to sweep continuous pressure, or connect external MIDI keyboards, knob/fader surfaces, and <code>CH 16</code> macro pads over WebMIDI.</li>
     </ul>
   </footer>
 
   <div id="sr-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
-  <script type="module" src="app.js?v=20261105a"></script>
+  <script type="module" src="app.js?v=20261228c"></script>
 </body>
 </html>

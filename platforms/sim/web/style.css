@@ -116,6 +116,19 @@ body {
   color: #b5b5b5;
 }
 
+.status-link {
+  text-decoration: none;
+  color: #dedede;
+  border-color: #3d3d3d;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.status-link:hover {
+  background: #1a1a1a;
+  border-color: #888888;
+  color: #ffffff;
+}
+
 .power-btn {
   min-block-size: 34px;
   min-inline-size: 156px;

@@ -1,4 +1,4 @@
-"""Gate 4.3 headless `fm1-emu` dual-core SoC verification (parallel 5-gate execution)."""
+"""Gate 4.3 headless `fm1-emu` dual-core SoC verification (parallel 6-gate execution)."""
 
 from __future__ import annotations
 

@@ -28,6 +28,7 @@ TEST_CXXFLAGS := \
 	-Wextra \
 	-Werror \
 	-Wdouble-promotion \
+	-Wshadow \
 	-fno-exceptions \
 	-fno-rtti \
 	-fno-math-errno \
@@ -53,6 +54,8 @@ UI_SRCS := \
 	src/core/KeyboardEngine.cpp \
 	src/core/LedEngine.cpp \
 	src/core/MidiNoteEngine.cpp \
+	src/core/MidiKeybedEngine.cpp \
+	src/core/MidiOutEngine.cpp \
 	src/core/SnapshotCodec.cpp \
 	src/core/SnapshotBank.cpp \
 	src/core/SnapshotMorph.cpp \
@@ -61,6 +64,10 @@ UI_SRCS := \
 	src/core/ControllerFlows.cpp \
 	src/core/ControllerPageNav.cpp \
 	src/core/ControllerEncoder.cpp \
+	src/core/ControllerMidi.cpp \
+	src/core/ControllerMidiKeybed.cpp \
+	src/core/ControllerMidiPickup.cpp \
+	src/core/ControllerMidiSwitches.cpp \
 	src/core/RuidoController.cpp \
 	src/ui/BootIntroRender.cpp \
 	src/ui/ScopeTraceEngine.cpp \
@@ -99,9 +106,10 @@ all: $(TEST_DSP_BIN) $(TEST_UI_BIN) $(WASM_OUT) $(MACOS_SIM_BIN)
 
 check:
 	python3 tools/check_hygiene.py
+	python3 tools/generate_midi_templates.py --check
 
 format:
-	@"$(CLANG_FORMAT)" -i $(wildcard src/core/*.h src/core/*.cpp src/dsp/*.h src/dsp/*.cpp src/ui/*.h src/ui/*.cpp tests/*.h tests/*.cpp platforms/sim/*.h platforms/sim/*.cpp platforms/fm1/*.h platforms/fm1/*.c platforms/fm1/*.cpp platforms/fm1/libc/*.h)
+	@"$(CLANG_FORMAT)" -i $(wildcard src/core/*.h src/core/*.cpp src/dsp/*.h src/dsp/*.cpp src/ui/*.h src/ui/*.cpp tests/*.h tests/*.cpp platforms/sim/*.h platforms/sim/*.cpp platforms/fm1/*.h platforms/fm1/*.c platforms/fm1/*.cpp platforms/fm1/libc/*.h tools/screen_capture_cli.cpp)
 
 $(BUILD_DIR)/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -148,6 +156,7 @@ sim-macos: $(MACOS_SIM_BIN)
 $(MACOS_SIM_BIN): $(DSP_OBJS) $(UI_OBJS) platforms/sim/macos_sim.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Wdouble-promotion \
+		-Wshadow -Wglobal-constructors -Wexit-time-destructors \
 		-fno-exceptions -fno-rtti -fno-math-errno -ffp-contract=off \
 		-Isrc $(DSP_OBJS) $(UI_OBJS) platforms/sim/macos_sim.cpp \
 		-framework AudioToolbox -framework CoreFoundation -pthread -o $@
@@ -204,7 +213,9 @@ fm1-info:
 	python3 platforms/fm1/flash_fm1.py --info
 
 fm1-flash: fm1-check
-	python3 platforms/fm1/flash_fm1.py
+	python3 platforms/fm1/flash_fm1.py:
+	@test -n "$(TAG)" || (echo "Usage: make TAG=vX.Y.Z" && exit 1)
+	python3 tools/publish_public_release.py "$(TAG)"
 
 clean:
 	rm -rf $(BUILD_DIR) $(WASM_OUT)

@@ -81,6 +81,7 @@ static void handle_usb_diag_cc(uint8_t cc, uint8_t val) {
         return;
     }
     if (g_diag_unlock_step != 2u) {
+        g_diag_unlock_step = 0u;
         return;
     }
     if (cc == 118u) {

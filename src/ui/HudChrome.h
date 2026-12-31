@@ -20,7 +20,7 @@ struct HudGaugeTargets {
 struct PreparedHudColumn {
     char roleLbl[10]{};
     char valStr[14]{};
-    std::array<float, kNumOscillators> voiceSigned{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<int8_t, kNumOscillators> voiceSignedQ7{0, 0, 0, 0};
     float fxLevel01 = 0.0f;
     float lfoALevel01 = 0.0f;
     float lfoBLevel01 = 0.0f;

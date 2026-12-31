@@ -3,10 +3,9 @@
 #include "core/DspMath.h"
 #include "core/HudEnvelope.h"
 #include "core/LfoMath.h"
-#include "ui/FontSansAA.h"
 #include "ui/HudFormat.h"
-#include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
+#include "ui/TypographyStyle.h"
 
 namespace ruido {
 
@@ -94,8 +93,7 @@ void HudMidiSeqView::pushBar(size_t v, int8_t note, uint8_t vel7, bool held) noe
     slot.flags = static_cast<uint8_t>(kBarActive | (held ? kBarHeld : 0u));
 }
 
-void HudMidiSeqView::update(float dtClamped, const EngineControlState& control, const HudState& hud,
-                            float rhythmPhase01) noexcept {
+void HudMidiSeqView::update(float dtClamped, const HudState& hud, float rhythmPhase01) noexcept {
     const bool want = isActive(hud);
     phase_ = stepHudFadeLinear(phase_, want, dtClamped);
 
@@ -184,12 +182,11 @@ void HudMidiSeqView::update(float dtClamped, const EngineControlState& control, 
             laneMidPitch_[v] += (tgtMid - laneMidPitch_[v]) * alphaMid;
         }
     }
-    (void)control;
 }
 
 void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiAlpha8,
-                                    uint8_t vizAlpha8, const EngineControlState& control,
-                                    const HudState& hud, CoProcYieldFn coProcYield) const noexcept {
+                                    uint8_t vizAlpha8, const HudState& hud,
+                                    CoProcYieldFn coProcYield) const noexcept {
     if (uiAlpha8 == 0u || y1 <= 30 || y0 >= 186) {
         return;
     }
@@ -200,17 +197,18 @@ void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiA
     // 0a. Clean empty state when no MIDI signal is present (`NO SIGNAL`)
     if (!isMidiSeqActive(hud)) {
         if (y1 > 100 && y0 < 144) {
-            uiCv.drawSansCentered(kFontSansMedium, 120, 106, "WAITING FOR MIDI", 172u, 0);
-            uiCv.drawSansCentered(kFontSansSmall, 120, 126, "CONNECT TRS OR USB MIDI", 104u, 0);
+            uiCv.drawSansCentered(kTypoSectionHeadingFont, 120, 106, "WAITING FOR MIDI",
+                                  kTypoSectionHeadingLum, 0);
+            uiCv.drawSansCentered(kTypoSubtitleFont, 120, 126, "CONNECT TRS OR USB MIDI",
+                                  kTypoSubtitleLum, 0);
         }
-        (void)control;
         return;
     }
 
     // Second-line SELECT guidance (`y = 35`, shown only once a live MIDI signal is present)
     if (y1 > 32 && y0 < 48) {
-        uiCv.drawSansCentered(kFontSansSmall, 120, kHudTopSubtitleY, "TURN SELECT FOR NOTE MODE",
-                              kHudTopSubtitleLum, 0);
+        uiCv.drawSansCentered(kTypoSubtitleFont, 120, kTypoTopSubtitleY,
+                              "TURN SELECT FOR NOTE MODE", kTypoSubtitleLum, 0);
     }
 
     // 0b. `CLOCK ONLY` mode: incoming MIDI notes are ignored while MIDI Clock & Run/Stop stay live
@@ -220,14 +218,13 @@ void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiA
             const char* mainMsg =
                 (clkLive && hud.midiClockSynced) ? "CLOCK SYNC ACTIVE" : "MIDI NOTES IGNORED";
             const char* subMsg = clkLive ? "INCOMING NOTES IGNORED" : "TURN CLOCK FOR MIDI CLOCK";
-            uiCv.drawSansCentered(kFontSansMedium, 120, 102, mainMsg, 172u, 0);
-            uiCv.drawSansCentered(kFontSansSmall, 120, 122, subMsg, 112u, 0);
+            uiCv.drawSansCentered(kTypoSectionHeadingFont, 120, 102, mainMsg,
+                                  kTypoSectionHeadingLum, 0);
+            uiCv.drawSansCentered(kTypoSubtitleFont, 120, 122, subMsg, kTypoSubtitleLum, 0);
         }
-        (void)control;
         return;
     }
     if (vizAlpha8 == 0u) {
-        (void)control;
         return;
     }
     const MonoStripCanvas cv{lumBuf, y0, y1, vizAlpha8};
@@ -290,8 +287,12 @@ void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiA
         char oscLbl[8]{};
         size_t op = appendStr(oscLbl, 0u, sizeof(oscLbl), "OSC ");
         appendUInt(oscLbl, op, sizeof(oscLbl), static_cast<uint32_t>(v + 1u));
-        const auto oscLum = static_cast<uint8_t>(active ? (145.0f + 85.0f * glow) : 92.0f);
-        cv.drawSansFlushLeft(kFontSansSmall, 10, cy - 4, oscLbl, oscLum, 0);
+        const auto oscLum =
+            active ? static_cast<uint8_t>(
+                         static_cast<float>(kTypoSubtitleLum) +
+                         static_cast<float>(kTypoActiveLum - kTypoSubtitleLum) * glow + 0.5f)
+                   : kTypoDisabledValueLum;
+        cv.drawSansFlushLeft(kTypoLabelFont, 10, cy - 4, oscLbl, oscLum, 0);
 
         // Center: Real received MIDI Note On -> Off bars
         for (const auto& bar : lanes_[v]) {
@@ -344,10 +345,13 @@ void HudMidiSeqView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiA
             appendStr(noteBuf, 0u, sizeof(noteBuf), "-");
         }
         const auto noteLum =
-            static_cast<uint8_t>((hud.midiVoiceNote[v] >= 0) ? (84.0f + 171.0f * glow) : 76.0f);
-        cv.drawSansRight(kFontSansSmall, 230, cy - 4, noteBuf, noteLum, 0);
+            (hud.midiVoiceNote[v] >= 0)
+                ? static_cast<uint8_t>(
+                      static_cast<float>(kTypoDisabledValueLum) +
+                      static_cast<float>(kTypoActiveLum - kTypoDisabledValueLum) * glow + 0.5f)
+                : kTypoMutedFloorLum;
+        cv.drawSansRight(kTypoLabelFont, 230, cy - 4, noteBuf, noteLum, 0);
     }
-    (void)control;
 }
 
 } // namespace ruido

@@ -28,17 +28,50 @@ constexpr bool hasAudibleVoiceDrive(const VoiceParams& vp) noexcept {
            (vp.lfoBTarget == LfoTarget::Amplitude && vp.lfoBDepth > kSilentAmpThreshold);
 }
 
+// Effective per-voice drift [0.0, 1.0] accounting for `OP3: Ratio Lock` (`ratioLockAmount`).
+inline constexpr float effectiveVoiceDrift01(const EngineControlState& state,
+                                             size_t voiceIdx) noexcept {
+    const size_t v = voiceIdx & 3u;
+    return clampf(state.voices[v].drift * (1.0f - clampf(state.keyMod.ratioLockAmount, 0.0f, 1.0f)),
+                  0.0f, 1.0f);
+}
+
+// Steady-state per-voice mute dim in [0.0 (audible), 1.0 (muted/cut/0%-level)], ignoring < 25 Hz
+// sub-audio pitch weighting and fast rhythm/stutter chopper gates so `DRIFT` lanes and readouts
+// dim strictly when a voice is muted/silent and never flicker or falsely dim sub-bass drones.
+inline float evaluateVoiceSteadyMuteDim(const EngineControlState& state, size_t voiceIdx) noexcept {
+    const size_t v = voiceIdx & 3u;
+    const VoiceParams& vp = state.voices[v];
+    const KeyboardModState& km = state.keyMod;
+    const float p = clampf(state.voicePressure[v], 0.0f, 1.0f);
+    const bool hasAudibleAmp = hasAudibleVoiceDrive(vp) || (km.overloadSurge > kSilentAmpThreshold);
+
+    float muteBlend = 0.0f;
+    if (!hasAudibleAmp) {
+        muteBlend = 1.0f;
+    } else if (vp.muted) {
+        const float lpgGate = p * (0.65f + 0.35f * p);
+        muteBlend = clampf(1.0f - lpgGate, 0.0f, 1.0f);
+    }
+
+    const float keyGain = clampf(km.voiceGainMul[v], 0.0f, 1.5f);
+    if (keyGain < 0.999f) {
+        const float keyDuck = 1.0f - clampf(keyGain, 0.0f, 1.0f);
+        muteBlend = clampf(muteBlend + (1.0f - muteBlend) * keyDuck, 0.0f, 1.0f);
+    }
+    return muteBlend;
+}
+
 inline VoiceCircuitState evaluateVoiceCircuit(const EngineControlState& state, size_t voiceIdx,
                                               uint8_t stutterGateMask) noexcept {
     const size_t v = voiceIdx & 3u;
     const VoiceParams& vp = state.voices[v];
     const KeyboardModState& km = state.keyMod;
-    const float pitchMode = state.global.pitchPressureMode ? 1.0f : 0.0f;
     const float p = clampf(state.voicePressure[v], 0.0f, 1.0f);
 
     const float baseHz = effectiveVoiceBaseHz(state, v);
-    const float effHz = clampf(baseHz * computeVoicePitchRatio(p, pitchMode) * km.voicePitchMul[v],
-                               kAudioFreqMinHz * 0.25f, kAudioFreqMaxHz * 4.0f);
+    const float effHz =
+        clampf(baseHz * km.voicePitchMul[v], kAudioFreqMinHz * 0.25f, kAudioFreqMaxHz * 4.0f);
     const float subAudioBlend =
         1.0f - smoothstep01((fastLog2(effHz) - kSubAudioLoOct) * kInvSubAudioSpanOct);
 
@@ -48,7 +81,7 @@ inline VoiceCircuitState evaluateVoiceCircuit(const EngineControlState& state, s
     if (!hasAudibleAmp) {
         muteBlend = 1.0f;
     } else if (vp.muted) {
-        const float lpgGate = (1.0f - pitchMode) * p * (0.65f + 0.35f * p);
+        const float lpgGate = p * (0.65f + 0.35f * p);
         muteBlend = clampf(1.0f - lpgGate, 0.0f, 1.0f);
     }
 

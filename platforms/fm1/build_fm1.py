@@ -3,7 +3,7 @@
 
 Supports fast `-MD` + SHA-256 incremental `.o` caching (`--rebuild` to force cold compile) and
 `--skip-emu` (`make fm1-build`) for rapid ~6-8 s link + size + disassembly checks, while `make fm1-check`
-also runs all 5 `fm1-emu` dual-core SoC hardware gates in parallel.
+also runs all 6 `fm1-emu` dual-core SoC hardware gates in parallel.
 """
 
 from __future__ import annotations
@@ -64,6 +64,7 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dsp-opt", default="-O3", choices=["-Oz", "-Os", "-O2", "-O3"])
     ap.add_argument("--ui-opt", default="-O2", choices=["-Oz", "-Os", "-O2", "-O3"])
+    ap.add_argument("--core-opt", default="-Oz", choices=["-Oz", "-Os", "-O2", "-O3"])
     ap.add_argument("--skip-emu", action="store_true", help="Run build + static audits without fm1-emu")
     ap.add_argument("--rebuild", action="store_true", help="Ignore `.o` cache and recompile all TUs")
     args = ap.parse_args(argv)
@@ -279,16 +280,22 @@ def main(argv: list[str]) -> int:
         dsp_flags = [*common_cxxflags, "-O2"] if stem == "DroneEngine" else c1_dsp_cxxflags
         specs.append(CompileSpec(OUT_DIR.parents[1] / s, out_o, [str(clang), *dsp_flags, "-c", s, "-o", str(out_o)]))
 
-    cold_ui_stems = {
-        "BootIntroRender",
-        "SnapshotCodec",
+    # Keep 240x16 scanline pixel/photon shaders at `ui_opt` (-O2) for 60 FPS throughput; compile
+    # 60 Hz / event-rate Core 0 controller, MIDI, LED, and text/modal chrome TUs at `core_opt` (-Oz).
+    hot_scanline_ui_stems = {
+        "ScopeHudRenderer",
+        "ScopeTraceEngine",
+        "ScopeTraceRender",
+        "HudGraphs",
+        "HudAmpGraph",
+        "HudGlobalViews",
     }
     ui_objs: list[pathlib.Path] = []
     for s in ui_srcs:
         stem = pathlib.Path(s).stem
         out_o = RAW_OBJ_DIR / (stem + ".o")
         ui_objs.append(out_o)
-        opt_flag = "-Os" if stem in cold_ui_stems else args.ui_opt
+        opt_flag = args.ui_opt if stem in hot_scanline_ui_stems else args.core_opt
         specs.append(
             CompileSpec(OUT_DIR.parents[1] / s, out_o, [str(clang), *common_cxxflags, opt_flag, "-c", s, "-o", str(out_o)])
         )
@@ -398,6 +405,7 @@ def main(argv: list[str]) -> int:
         cxx_std=cxx_std,
         dsp_opt=args.dsp_opt,
         ui_opt=args.ui_opt,
+        core_opt=args.core_opt,
         cache_hits=ldr_hits + app_hits,
         cache_built=ldr_built + app_built,
     )

@@ -18,6 +18,7 @@ void evaluateRhythmLabModel(const KeyboardInputView& in, EngineControlState& sta
     if (in.blackHeld[static_cast<size_t>(BlackKeyId::Op1)]) {
         const float p = clampf(in.blackPressure[static_cast<size_t>(BlackKeyId::Op1)], 0.0f, 1.0f);
         mod.rhythmPump = p;
+        mod.rhythmPumpDouble = (p >= 0.72f);
         mod.overloadSurge = 0.28f * p * p;
         punch.note(in.blackPressSeq[static_cast<size_t>(BlackKeyId::Op1)], KeyPunchKind::RhythmPump,
                    0u, p);

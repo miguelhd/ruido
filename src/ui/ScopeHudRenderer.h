@@ -11,6 +11,7 @@
 #include "ui/HudKeybedView.h"
 #include "ui/HudMidiSeqView.h"
 #include "ui/HudSceneView.h"
+#include "ui/HudScreenTransition.h"
 #include "ui/ScopeTraceEngine.h"
 
 #include <array>
@@ -62,6 +63,8 @@ class ScopeHudRenderer {
     }
 
   private:
+    bool hasAnyResidualSubView() const noexcept;
+    bool hasDedicatedCenterView(const HudState& raw) const noexcept;
     uint32_t computeFrameBgKeepQ8() const noexcept;
     void updateTraceForFrame(float dtSec, const EngineControlState& control, const HudState& hud,
                              void (*coProcYield)() noexcept = nullptr) noexcept;
@@ -105,6 +108,7 @@ class ScopeHudRenderer {
     float fineOverlayPhase_ = 0.0f;
     float coarseOverlayPhase_ = 0.0f;
     float audioRunPhase_ = 0.0f;
+    float bgScopePhase_ = 1.0f;
     float sceneDialPhaseSmooth_ = 0.0f;
     float renderedOpacityLevel_ = 0.0f;
     float smoothedPeakL_ = 0.0f;
@@ -122,6 +126,8 @@ class ScopeHudRenderer {
     bool releaseLatchActive_ = false;
     bool hudGaugesPrimed_ = false;
     bool audioRunPrimed_ = false;
+    HudHeaderFocusTransition headerFocusTrans_{};
+    HudScreenTransition screenTrans_{};
 };
 
 } // namespace ruido

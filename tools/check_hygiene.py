@@ -50,6 +50,28 @@ FORBIDDEN_PLATFORM_PREFIXES = (
     "asm/",
 )
 
+DSP_ALLOWED_CORE_HEADERS = {
+    "core/CacheSync.h",
+    "core/Config.h",
+    "core/DspMath.h",
+    "core/FilterModMath.h",
+    "core/LfoMath.h",
+    "core/ParameterSmoother.h",
+    "core/Parameters.h",
+    "core/RhythmMath.h",
+}
+
+UI_ALLOWED_CORE_HEADERS = DSP_ALLOWED_CORE_HEADERS | {
+    "core/ControlSurface.h",
+    "core/EncoderMath.h",
+    "core/GlobalConfig.h",
+    "core/HudEnvelope.h",
+    "core/KeyPunchSpec.h",
+    "core/KeyboardModelSpec.h",
+    "core/Version.h",
+    "core/VoiceCircuit.h",
+}
+
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.MULTILINE)
 
 
@@ -103,11 +125,18 @@ def main() -> int:
     fm1_py_files = sorted(
         p for p in fm1_dir.glob("*.py") if p.is_file()
     )
+    tool_cpp_files = [ROOT / "tools" / "screen_capture_cli.cpp"]
     tool_py_files = sorted(
         p for p in (ROOT / "tools").glob("*.py") if p.is_file()
     )
 
-    for path in [*fm1_c_files, *sim_c_files, *fm1_py_files, *tool_py_files]:
+    for path in [
+        *fm1_c_files,
+        *sim_c_files,
+        *tool_cpp_files,
+        *fm1_py_files,
+        *tool_py_files,
+    ]:
         rel = path.relative_to(ROOT)
         text = path.read_text(encoding="utf-8")
         line_count = text.count("\n") + (
@@ -149,41 +178,20 @@ def main() -> int:
                     )
                 elif layer == "dsp" and (
                     inc.startswith("ui/")
-                    or inc
-                    in {
-                        "core/ControlSurface.h",
-                        "core/EncoderMath.h",
-                        "core/GlobalConfig.h",
-                        "core/HudEnvelope.h",
-                        "core/KeyboardEngine.h",
-                        "core/KeyboardModel.h",
-                        "core/KeyboardModelSpec.h",
-                        "core/KeyPunchSpec.h",
-                        "core/LedEngine.h",
-                        "core/MidiClock.h",
-                        "core/MidiNoteEngine.h",
-                        "core/ModifierTracker.h",
-                        "core/RuidoController.h",
-                        "core/SnapshotBank.h",
-                        "core/VoiceCircuit.h",
-                    }
+                    or (
+                        inc.startswith("core/")
+                        and inc not in DSP_ALLOWED_CORE_HEADERS
+                    )
                 ):
                     errors.append(
                         f"[layer-dag] {rel} (dsp) must not include '{inc}'"
                     )
                 elif layer == "ui" and (
                     inc.startswith("dsp/")
-                    or inc
-                    in {
-                        "core/KeyboardEngine.h",
-                        "core/KeyboardModel.h",
-                        "core/LedEngine.h",
-                        "core/MidiClock.h",
-                        "core/MidiNoteEngine.h",
-                        "core/ModifierTracker.h",
-                        "core/RuidoController.h",
-                        "core/SnapshotBank.h",
-                    }
+                    or (
+                        inc.startswith("core/")
+                        and inc not in UI_ALLOWED_CORE_HEADERS
+                    )
                 ):
                     errors.append(
                         f"[layer-dag] {rel} (ui) must not include '{inc}'"
@@ -255,7 +263,10 @@ def main() -> int:
         errors.append("[clang-format] clang-format binary not found")
     else:
         cf_targets = [
-            str(p) for p in (src_files + test_files + fm1_c_files + sim_c_files)
+            str(p)
+            for p in (
+                src_files + test_files + fm1_c_files + sim_c_files + tool_cpp_files
+            )
         ]
         res = subprocess.run(
             [cf_bin, "--dry-run", "--Werror", *cf_targets],

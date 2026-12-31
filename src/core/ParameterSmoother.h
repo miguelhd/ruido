@@ -14,9 +14,17 @@
 namespace ruido {
 
 // Exact closed-form (1 - coeff)^steps decay factor via straight-line squaring for common sub-block
-// sizes (16/8/4) and binary exponentiation otherwise — eliminates serial per-sample smoother loops.
+// sizes (32/16/8/4) and binary exponentiation otherwise — eliminates serial per-sample smoother
+// loops.
 RUIDO_ALWAYS_INLINE float powPoleDecay(float coeff, uint32_t steps) noexcept {
     const float r = 1.0f - coeff;
+    if (steps == 32u) {
+        const float r2 = r * r;
+        const float r4 = r2 * r2;
+        const float r8 = r4 * r4;
+        const float r16 = r8 * r8;
+        return r16 * r16;
+    }
     if (steps == 16u) {
         const float r2 = r * r;
         const float r4 = r2 * r2;

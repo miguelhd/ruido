@@ -2,8 +2,8 @@
 
 #include "core/Config.h"
 #include "core/DspMath.h"
-#include "ui/FontSansAA.h"
 #include "ui/MonoCanvas.h"
+#include "ui/TypographyStyle.h"
 
 #include <array>
 #include <cstddef>
@@ -122,43 +122,6 @@ inline void formatPanValue(char* buf, size_t cap, float pan) noexcept {
         p = appendStr(buf, p, cap, "R");
         appendUInt(buf, p, cap, static_cast<uint32_t>(pInt));
     }
-}
-
-inline void formatSemitones(char* buf, size_t cap, float semitones, bool signedPrefix) noexcept {
-    const float absSt = absf(semitones);
-    const uint32_t deci = static_cast<uint32_t>(clampf(absSt, 0.0f, 99.9f) * 10.0f + 0.5f);
-    size_t p = 0u;
-    if (signedPrefix && deci > 0u) {
-        p = appendStr(buf, p, cap, (semitones >= 0.0f) ? "+" : "-");
-    }
-    p = appendUInt(buf, p, cap, deci / 10u);
-    p = appendStr(buf, p, cap, ".");
-    p = appendUInt(buf, p, cap, deci % 10u);
-    appendStr(buf, p, cap, " st");
-}
-
-inline void formatSignedPercent(char* buf, size_t cap, float bipolar) noexcept {
-    const int pct = static_cast<int>(clampf(bipolar, -1.0f, 1.0f) * 100.0f +
-                                     ((bipolar >= 0.0f) ? 0.5f : -0.5f));
-    if (pct == 0) {
-        appendStr(buf, 0u, cap, "0%");
-        return;
-    }
-    size_t p = appendStr(buf, 0u, cap, (pct > 0) ? "+" : "-");
-    p = appendUInt(buf, p, cap, static_cast<uint32_t>((pct > 0) ? pct : -pct));
-    appendStr(buf, p, cap, "%");
-}
-
-inline void formatSignedCents(char* buf, size_t cap, float cents) noexcept {
-    const int cInt =
-        static_cast<int>(clampf(cents, -999.0f, 999.0f) + ((cents >= 0.0f) ? 0.5f : -0.5f));
-    if (cInt == 0) {
-        appendStr(buf, 0u, cap, "0c");
-        return;
-    }
-    size_t p = appendStr(buf, 0u, cap, (cInt > 0) ? "+" : "-");
-    p = appendUInt(buf, p, cap, static_cast<uint32_t>((cInt > 0) ? cInt : -cInt));
-    appendStr(buf, p, cap, "c");
 }
 
 inline void formatMultiplierX(char* buf, size_t cap, float mult) noexcept {
@@ -318,7 +281,7 @@ inline void formatKeyLoopHeader(bool masterRun, const HudState& hud, char* leftM
     appendStr(rightText, rp, rightCap, "s");
 }
 
-// Render top-right `kFontSansSmall` header text with uniform native `tracking = 0`, splitting
+// Render top-right `kTypoLabelFont` header text with uniform native `tracking = 0`, splitting
 // `"LEFT|RIGHT"` around a steady optical middle-dot bead (`y = 13.0f`).
 inline void drawHeaderSmallRightOrSplit(const MonoStripCanvas& dstCv,
                                         const char* rightText) noexcept {
@@ -330,7 +293,7 @@ inline void drawHeaderSmallRightOrSplit(const MonoStripCanvas& dstCv,
         }
     }
     if (sepIdx <= 0) {
-        dstCv.drawSansRight(kFontSansSmall, 230, 7, rightText, 168u, 0);
+        dstCv.drawSansRight(kTypoLabelFont, 230, kTypoHeaderSmallY, rightText, kTypoRestLum, 0);
         return;
     }
     char leftPart[16]{};
@@ -339,9 +302,10 @@ inline void drawHeaderSmallRightOrSplit(const MonoStripCanvas& dstCv,
     }
     const char* rightPart = rightText + sepIdx + 1;
     constexpr int kDotSlotW = 10;
-    const int rightW = measureSansText(kFontSansSmall, rightPart, 0);
-    dstCv.drawSansRight(kFontSansSmall, 230, 7, rightPart, 168u, 0);
-    dstCv.drawSansRight(kFontSansSmall, 230 - rightW - kDotSlotW, 7, leftPart, 168u, 0);
+    const int rightW = measureSansText(kTypoLabelFont, rightPart, 0);
+    dstCv.drawSansRight(kTypoLabelFont, 230, kTypoHeaderSmallY, rightPart, kTypoRestLum, 0);
+    dstCv.drawSansRight(kTypoLabelFont, 230 - rightW - kDotSlotW, kTypoHeaderSmallY, leftPart,
+                        kTypoRestLum, 0);
     const float dotCx = static_cast<float>(230 - rightW) - 0.5f * static_cast<float>(kDotSlotW);
     dstCv.drawOpticalBead(dotCx, 13.0f, 0.28f, 1.05f);
 }

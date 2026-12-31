@@ -48,6 +48,7 @@ def audit_firmware_image(
     cxx_std: str,
     dsp_opt: str,
     ui_opt: str,
+    core_opt: str = "-Oz",
     cache_hits: int,
     cache_built: int,
 ) -> list[str]:
@@ -346,12 +347,12 @@ def audit_firmware_image(
     ota_est_bytes = max(0, len(fwsc_bytes) - (1024 + 602112 + 20))
     print("=== Ruido FM-1 Gate 4.1 + 4.2 + 4.3 Dual-Core Firmware Audit ===")
     print(
-        f"  Compiler          : pi32v2 clang ({cxx_std}, DSP={dsp_opt}, UI={ui_opt}, -mcpu=r3 -mfprev1; "
+        f"  Compiler          : pi32v2 clang ({cxx_std}, DSP={dsp_opt}, UI={ui_opt}, CORE={core_opt}, -mcpu=r3 -mfprev1; "
         f"cache {cache_hits}/{cache_hits + cache_built} hits, compiled {cache_built})"
     )
     print(
         f"  App XIP (ruido.bin): {len(img):,} B / {app_slot:,} B "
-        f"({100.0 * len(img) / app_slot:.1f}% of 567.9 KiB APP_SLOT)"
+        f"({100.0 * len(img) / app_slot:.1f}% of 567.9 KiB APP_SLOT, {app_slot - len(img):,} B free)"
     )
     print(
         f"  Package (.fwsc)   : {len(fwsc_bytes):,} B / {MAX_FWSC_BYTES:,} B "

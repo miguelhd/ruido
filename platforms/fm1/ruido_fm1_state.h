@@ -59,12 +59,15 @@ struct alignas(64) Fm1InterCoreControl {
 };
 
 struct alignas(64) Fm1C1DspRuntime {
+    static constexpr size_t kMaxBatchBlocks = 1u;
     Fm1TpdfQuantizer quantizer{};
     volatile uint8_t soloHalfRateActive = 0u;
     volatile uint8_t inSoloDsp = 0u;
     uint32_t seenResetSeq = 0u;
     float soloHistL[3]{0.0f, 0.0f, 0.0f};
     float soloHistR[3]{0.0f, 0.0f, 0.0f};
+    alignas(64) float batchL[kMaxBatchBlocks * kBlockFrames]{};
+    alignas(64) float batchR[kMaxBatchBlocks * kBlockFrames]{};
 };
 
 struct RuidoUsbFeedParams {

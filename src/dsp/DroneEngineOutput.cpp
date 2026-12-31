@@ -3,25 +3,24 @@
 
 namespace ruido {
 
+RUIDO_NOINLINE void DroneEngineCore::drainInFlightSpan() noexcept {
+    if (hasInFlightSpan_) {
+        InFlightFilterSpan& tail = spanMeta_[inFlightMetaIdx_ & 1u];
+        finishInFlightFilterStage(tail);
+        tail.valid = false;
+        hasInFlightSpan_ = false;
+    }
+    streamSpanSlot_ = 0u;
+}
+
 RUIDO_NOINLINE void DroneEngineCore::finishInFlightFilterStage(InFlightFilterSpan& span) noexcept {
     if (!span.valid) {
         return;
     }
-    auto& spanSub = spanSub_[span.bufIdx & 1u];
-    const auto& coeffs = spanCoeffs_[span.bufIdx & 1u];
     if (span.coProcHandled && coProc_ != nullptr) {
+        auto& spanSub = spanSub_[span.bufIdx & 1u];
+        const auto& coeffs = spanCoeffs_[span.bufIdx & 1u];
         coProc_->finishBalanced4x(spanSub, filters_, coeffs);
-    }
-    if (span.anyCrush) {
-        applySpanCrushPostFilter4x(spanSub, span.chunk, span.crushDepths, hzToOversampledPhaseU32_,
-                                   crushStates_);
-    } else {
-        for (size_t v = 0u; v < kNumOscillators; ++v) {
-            crushStates_[v].snhPhase = 0u;
-            const float rest = sanitizeState(spanSub[v][span.chunk - 1u][kOversampleFactor - 1u]);
-            crushStates_[v].heldSample = rest;
-            crushStates_[v].capSample = rest;
-        }
     }
 }
 
@@ -33,7 +32,7 @@ DroneEngineCore::launchSpanFilters(size_t bufIdx, size_t chunk,
                                    const std::array<float, kNumOscillators>& endGainR,
                                    const std::array<float, kNumOscillators>& startScope,
                                    const std::array<float, kNumOscillators>& endScope,
-                                   bool heavyCore1PreFilter, bool& outCoProcHandled) noexcept {
+                                   uint8_t c1LoadTier, bool& outCoProcHandled) noexcept {
     auto& spanSub = spanSub_[bufIdx & 1u];
     const auto& coeffs = spanCoeffs_[bufIdx & 1u];
 
@@ -59,7 +58,7 @@ DroneEngineCore::launchSpanFilters(size_t bufIdx, size_t chunk,
 
     const bool coProcHandled =
         (activeMask != 0u) && (coProc_ != nullptr) && (chunk >= 4u) &&
-        coProc_->beginBalanced4x(spanSub, chunk, filters_, coeffs, activeMask, heavyCore1PreFilter);
+        coProc_->beginBalanced4x(spanSub, chunk, filters_, coeffs, activeMask, c1LoadTier);
     outCoProcHandled = coProcHandled;
     if (activeMask != 0u && !coProcHandled) {
 #if !(defined(RUIDO_TARGET_PI32V2) || defined(__Pi32__) || defined(__pi32v2__))
@@ -97,46 +96,96 @@ DroneEngineCore::mixAndFlushCompletedSpan(const InFlightFilterSpan& span, Engine
     const size_t chunk = span.chunk;
     const float invChunk = span.invChunk;
     const bool chunkExactMono = span.chunkExactMono;
-    const auto& spanSub = spanSub_[span.bufIdx & 1u];
+    auto& spanSub = spanSub_[span.bufIdx & 1u];
+    if (span.anyCrush) {
+        applySpanCrushPostFilter4x(spanSub, chunk, span.crushDepths, hzToOversampledPhaseU32_,
+                                   crushStates_);
+    } else {
+        for (size_t v = 0u; v < kNumOscillators; ++v) {
+            crushStates_[v].snhPhase = 0u;
+            const float rest = sanitizeState(spanSub[v][chunk - 1u][kOversampleFactor - 1u]);
+            crushStates_[v].heldSample = rest;
+            crushStates_[v].capSample = rest;
+        }
+    }
     auto& osStereoSpan = osStereoSpan_;
 
     std::array<float, kNumOscillators> curGainL = span.startGainL, curGainR = span.startGainR;
-    std::array<float, kNumOscillators> curScope = span.startScope;
-    std::array<float, kNumOscillators> stepGainL, stepGainR, stepScope;
+    std::array<float, kNumOscillators> curScopeQ13 = {
+        span.startScope[0] * 8192.0f,
+        span.startScope[1] * 8192.0f,
+        span.startScope[2] * 8192.0f,
+        span.startScope[3] * 8192.0f,
+    };
+    std::array<float, kNumOscillators> stepGainL{}, stepGainR{}, stepScopeQ13{};
+    bool stationaryGains = (span.startRun == span.endRun);
     for (size_t i = 0u; i < kNumOscillators; ++i) {
-        stepGainL[i] = (span.endGainL[i] - span.startGainL[i]) * invChunk;
-        stepGainR[i] = (span.endGainR[i] - span.startGainR[i]) * invChunk;
-        stepScope[i] = (span.endScope[i] - span.startScope[i]) * invChunk;
+        if (span.startGainL[i] != span.endGainL[i] || span.startGainR[i] != span.endGainR[i] ||
+            span.startScope[i] != span.endScope[i]) {
+            stationaryGains = false;
+            break;
+        }
+    }
+    if (!stationaryGains) {
+        for (size_t i = 0u; i < kNumOscillators; ++i) {
+            stepGainL[i] = (span.endGainL[i] - span.startGainL[i]) * invChunk;
+            stepGainR[i] = (span.endGainR[i] - span.startGainR[i]) * invChunk;
+            stepScopeQ13[i] = (span.endScope[i] - span.startScope[i]) * (8192.0f * invChunk);
+        }
     }
     float curRun = span.startRun;
-    const float stepRun = (span.endRun - span.startRun) * invChunk;
+    const float stepRun = stationaryGains ? 0.0f : ((span.endRun - span.startRun) * invChunk);
+    const bool unityRun = stationaryGains && (curRun == 1.0f);
 
     std::array<std::array<int16_t, kNumOscillators>, kMaxFilterSpanFrames> voiceQ13{};
     std::array<float, kNumOscillators> chunkRawPeak{0.0f, 0.0f, 0.0f, 0.0f};
+    const auto clampScopeQ13 = [](float scaled) noexcept -> int16_t {
+        return static_cast<int16_t>(static_cast<int32_t>(clampf(scaled, -28672.0f, 28672.0f)));
+    };
 
     for (size_t k = 0u; k < chunk; ++k) {
-        if (k + 1u == chunk) {
-            curGainL = span.endGainL;
-            curGainR = span.endGainR;
-            curScope = span.endScope;
-            curRun = span.endRun;
-        } else {
-            for (size_t i = 0u; i < kNumOscillators; ++i) {
-                curGainL[i] += stepGainL[i];
-                curGainR[i] += stepGainR[i];
-                curScope[i] += stepScope[i];
+        if (!stationaryGains) {
+            if (k + 1u == chunk) {
+                curGainL = span.endGainL;
+                curGainR = span.endGainR;
+                for (size_t i = 0u; i < kNumOscillators; ++i) {
+                    curScopeQ13[i] = span.endScope[i] * 8192.0f;
+                }
+                curRun = span.endRun;
+            } else {
+                for (size_t i = 0u; i < kNumOscillators; ++i) {
+                    curGainL[i] += stepGainL[i];
+                    curGainR[i] += stepGainR[i];
+                    curScopeQ13[i] += stepScopeQ13[i];
+                }
+                curRun += stepRun;
             }
-            curRun += stepRun;
         }
         const float gL0 = curGainL[0], gL1 = curGainL[1], gL2 = curGainL[2], gL3 = curGainL[3];
         const auto s0 = spanSub[0][k], s1 = spanSub[1][k], s2 = spanSub[2][k], s3 = spanSub[3][k];
         auto& osStereo = osStereoSpan[k];
 
         if (chunkExactMono) {
+            if (unityRun) {
+                for (size_t sub = 0u; sub < kOversampleFactor; ++sub) {
+                    const float busL = masterBusSoftClip(s0[sub] * gL0 + s1[sub] * gL1 +
+                                                         s2[sub] * gL2 + s3[sub] * gL3);
+                    osStereo[sub] = {busL, busL};
+                }
+            } else {
+                for (size_t sub = 0u; sub < kOversampleFactor; ++sub) {
+                    const float busL = masterBusSoftClip(s0[sub] * gL0 + s1[sub] * gL1 +
+                                                         s2[sub] * gL2 + s3[sub] * gL3) *
+                                       curRun;
+                    osStereo[sub] = {busL, busL};
+                }
+            }
+        } else if (unityRun) {
+            const float gR0 = curGainR[0], gR1 = curGainR[1], gR2 = curGainR[2], gR3 = curGainR[3];
             for (size_t sub = 0u; sub < kOversampleFactor; ++sub) {
                 const float sumL = s0[sub] * gL0 + s1[sub] * gL1 + s2[sub] * gL2 + s3[sub] * gL3;
-                const float busL = masterBusSoftClip(sumL) * curRun;
-                osStereo[sub] = {busL, busL};
+                const float sumR = s0[sub] * gR0 + s1[sub] * gR1 + s2[sub] * gR2 + s3[sub] * gR3;
+                osStereo[sub] = {masterBusSoftClip(sumL), masterBusSoftClip(sumR)};
             }
         } else {
             const float gR0 = curGainR[0], gR1 = curGainR[1], gR2 = curGainR[2], gR3 = curGainR[3];
@@ -159,10 +208,10 @@ DroneEngineCore::mixAndFlushCompletedSpan(const InFlightFilterSpan& span, Engine
         chunkRawPeak[2] = (vAbs2 > chunkRawPeak[2]) ? vAbs2 : chunkRawPeak[2];
         chunkRawPeak[3] = (vAbs3 > chunkRawPeak[3]) ? vAbs3 : chunkRawPeak[3];
         voiceQ13[k] = {
-            quantizeVoiceScopeQ13(vAcc0 * curScope[0]),
-            quantizeVoiceScopeQ13(vAcc1 * curScope[1]),
-            quantizeVoiceScopeQ13(vAcc2 * curScope[2]),
-            quantizeVoiceScopeQ13(vAcc3 * curScope[3]),
+            clampScopeQ13(vAcc0 * curScopeQ13[0]),
+            clampScopeQ13(vAcc1 * curScopeQ13[1]),
+            clampScopeQ13(vAcc2 * curScopeQ13[2]),
+            clampScopeQ13(vAcc3 * curScopeQ13[3]),
         };
     }
     for (size_t i = 0u; i < kNumOscillators; ++i) {

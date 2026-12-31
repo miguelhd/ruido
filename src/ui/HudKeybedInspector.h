@@ -4,10 +4,11 @@
 #include "core/DspMath.h"
 #include "core/KeyPunchSpec.h"
 #include "core/RhythmMath.h"
-#include "ui/FontSansAA.h"
+#include "ui/GraphStyle.h"
 #include "ui/HudColumnText.h"
 #include "ui/HudFormat.h"
 #include "ui/MonoCanvas.h"
+#include "ui/TypographyStyle.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -335,7 +336,8 @@ inline void formatKeyPunchReadout(const HudState& hud, char* leftMain, size_t le
         break;
     }
     case PunchReadoutKind::RawCutoffHz:
-        formatCompactHz(rightText, rightCap, clampf(hud.activePunchValue, 20.0f, 28000.0f));
+        formatCompactHz(rightText, rightCap,
+                        clampf(hud.activePunchValue, kFilterCutoffMinHz, kFilterCutoffMaxHz));
         break;
     case PunchReadoutKind::StutterHz:
         formatCompactHz(rightText, rightCap, computeStutterRateHz(outBarNorm));
@@ -514,9 +516,11 @@ inline void drawKeybedBottomPressureBar(const MonoStripCanvas& cv, float press01
     constexpr float kBarY = 198.5f;
     const float p = clampf(press01, 0.0f, 1.0f);
     const float fillEnd = kBarLeftX + p * kBarSpanX;
-    cv.drawHorizontalFilament(kBarLeftX, kBarLeftX + kBarSpanX, kBarY, 42.0f, 0.58f, true);
+    cv.drawHorizontalFilament(kBarLeftX, kBarLeftX + kBarSpanX, kBarY, kHudTrackIdleLum,
+                              kHudTrackHalfSigma, true);
     if (p > 0.004f) {
-        cv.drawHorizontalFilament(kBarLeftX, fillEnd, kBarY, 225.0f, 0.68f, false);
+        cv.drawHorizontalFilament(kBarLeftX, fillEnd, kBarY, kHudTrackFillLum,
+                                  kHudTrackFillHalfSigma, false);
     }
     cv.drawOpticalBead(fillEnd, kBarY, 0.95f, 2.05f);
 }
@@ -547,9 +551,9 @@ inline void measureCapsuleInkBounds(const char* mainTxt, const char* subTxt, int
             penX += static_cast<int>(gm.advance);
         }
     };
-    scan(kFontSansBold, mainTxt);
+    scan(kTypoScreenTitleFont, mainTxt);
     outMainAdvance = penX;
-    scan(kFontSansMedium, subTxt);
+    scan(kTypoDataFont, subTxt);
     if (minX > maxX) {
         minX = 0;
         maxX = 0;
@@ -566,8 +570,8 @@ inline void compositeCapsuleToastStrip(const MonoStripCanvas& cv, CapsuleToastKi
     }
     const char* mainTxt = "";
     const char* subTxt = "";
-    uint8_t mainGray = 255u;
-    uint8_t subGray = 196u;
+    uint8_t mainGray = kTypoActiveLum;
+    uint8_t subGray = kTypoSectionHeadingLum;
     uint8_t borderGray = 184u;
     switch (kind) {
     case CapsuleToastKind::LatchOn:
@@ -577,8 +581,8 @@ inline void compositeCapsuleToastStrip(const MonoStripCanvas& cv, CapsuleToastKi
     case CapsuleToastKind::LatchOff:
         mainTxt = "LATCH";
         subTxt = " OFF";
-        mainGray = 168u;
-        subGray = 122u;
+        mainGray = kTypoRestLum;
+        subGray = kTypoFooterLum;
         borderGray = 82u;
         break;
     case CapsuleToastKind::Fine:
@@ -586,6 +590,9 @@ inline void compositeCapsuleToastStrip(const MonoStripCanvas& cv, CapsuleToastKi
         break;
     case CapsuleToastKind::Coarse:
         mainTxt = "COARSE";
+        break;
+    case CapsuleToastKind::Shift:
+        mainTxt = "SHIFT";
         break;
     case CapsuleToastKind::PressPlay:
         mainTxt = "PRESS PLAY";
@@ -596,13 +603,19 @@ inline void compositeCapsuleToastStrip(const MonoStripCanvas& cv, CapsuleToastKi
     case CapsuleToastKind::LoopPaused:
         mainTxt = "LOOP";
         subTxt = " PAUSED";
-        mainGray = 168u;
-        subGray = 122u;
+        mainGray = kTypoRestLum;
+        subGray = kTypoFooterLum;
         borderGray = 82u;
         break;
     case CapsuleToastKind::LoopPlaying:
         mainTxt = "LOOP";
         subTxt = " PLAYING";
+        break;
+    case CapsuleToastKind::MacrosCleared:
+        mainTxt = "MACROS CLEARED";
+        break;
+    case CapsuleToastKind::TapTempo:
+        mainTxt = "TAP TEMPO";
         break;
     case CapsuleToastKind::None:
     default:
@@ -618,9 +631,9 @@ inline void compositeCapsuleToastStrip(const MonoStripCanvas& cv, CapsuleToastKi
     const float cx = static_cast<float>(inkLeft) + 0.5f * static_cast<float>(inkW - 1);
     const float halfW = 0.5f * static_cast<float>(inkW - 1) + 12.5f;
     fillKeybedStadiumSDF(cv, cx - halfW, 107.5f, cx + halfW, 131.5f, 12.0f, 13u, borderGray, 236u);
-    cv.drawSans(kFontSansBold, tx, 112, mainTxt, mainGray);
+    cv.drawSans(kTypoScreenTitleFont, tx, 112, mainTxt, mainGray);
     if (subTxt[0] != '\0') {
-        cv.drawSans(kFontSansMedium, tx + mainAdv, 112, subTxt, subGray);
+        cv.drawSans(kTypoDataFont, tx + mainAdv, 112, subTxt, subGray);
     }
 }
 

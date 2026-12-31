@@ -78,24 +78,9 @@ inline void upsampleCatmullRom32To64(const float halfIn[ruido::kBlockFrames / 2u
     hist[2] = halfIn[kHalfFrames - 1u];
 }
 
-inline void renderQuantizedBlock64(ruido::Fm1AudioBlock& outBlk) noexcept {
-    auto* buses = ruidoSharedBuses();
-    auto* core = ruidoDspCore();
-    auto* rt = ruidoC1Runtime();
-
-    float left[ruido::kBlockFrames];
-    float right[ruido::kBlockFrames];
-    if (rt->soloHalfRateActive != 0u) {
-        constexpr size_t kHalfFrames = ruido::kBlockFrames / 2u;
-        float halfL[kHalfFrames];
-        float halfR[kHalfFrames];
-        core->processBlock(*buses, halfL, halfR, kHalfFrames);
-        upsampleCatmullRom32To64(halfL, rt->soloHistL, left);
-        upsampleCatmullRom32To64(halfR, rt->soloHistR, right);
-    } else {
-        core->processBlock(*buses, left, right, ruido::kBlockFrames);
-    }
-
+inline void quantizeFloatSpan64ToBlock(ruido::Fm1TpdfQuantizer& quantizer,
+                                       const float* __restrict left, const float* __restrict right,
+                                       ruido::Fm1AudioBlock& outBlk) noexcept {
     bool blockSilent = true;
     for (size_t i = 0u; i < ruido::kBlockFrames; ++i) {
         if (left[i] != 0.0f || right[i] != 0.0f) {
@@ -114,8 +99,8 @@ inline void renderQuantizedBlock64(ruido::Fm1AudioBlock& outBlk) noexcept {
 
     int32_t blockPeak = 0;
     for (size_t i = 0u; i < ruido::kBlockFrames; ++i) {
-        const int16_t sL = rt->quantizer.quantizeLeftUnity(left[i]);
-        const int16_t sR = rt->quantizer.quantizeRightUnity(right[i]);
+        const int16_t sL = quantizer.quantizeLeftUnity(left[i]);
+        const int16_t sR = quantizer.quantizeRightUnity(right[i]);
         const uint32_t packed = static_cast<uint32_t>(static_cast<uint16_t>(sL)) |
                                 (static_cast<uint32_t>(static_cast<uint16_t>(sR)) << 16u);
         __builtin_memcpy(&outBlk.lr[2u * i], &packed, sizeof(packed));
@@ -131,12 +116,30 @@ inline void renderQuantizedBlock64(ruido::Fm1AudioBlock& outBlk) noexcept {
     outBlk.peakAbsQ15 = blockPeak;
 }
 
+inline void renderQuantizedBlock64(ruido::Fm1AudioBlock& outBlk,
+                                   bool keepStreamInFlight = false) noexcept {
+    auto* buses = ruidoSharedBuses();
+    auto* core = ruidoDspCore();
+    auto* rt = ruidoC1Runtime();
+
+    if (rt->soloHalfRateActive != 0u) {
+        constexpr size_t kHalfFrames = ruido::kBlockFrames / 2u;
+        float halfL[kHalfFrames];
+        float halfR[kHalfFrames];
+        core->processBlock(*buses, halfL, halfR, kHalfFrames, false);
+        upsampleCatmullRom32To64(halfL, rt->soloHistL, rt->batchL);
+        upsampleCatmullRom32To64(halfR, rt->soloHistR, rt->batchR);
+    } else {
+        core->processBlock(*buses, rt->batchL, rt->batchR, ruido::kBlockFrames, keepStreamInFlight);
+    }
+    quantizeFloatSpan64ToBlock(rt->quantizer, rt->batchL, rt->batchR, outBlk);
+}
+
 [[gnu::noinline]] uint32_t runCore1Bench64(ruido::DroneEngineCore* core,
                                            ruido::EngineSharedBuses* buses) noexcept {
-    float left[ruido::kBlockFrames];
-    float right[ruido::kBlockFrames];
+    auto* rt = ruidoC1Runtime();
     const uint32_t t0 = *kTimer4CntReg;
-    core->processBlock(*buses, left, right, ruido::kBlockFrames);
+    core->processBlock(*buses, rt->batchL, rt->batchR, ruido::kBlockFrames);
     return *kTimer4CntReg - t0;
 }
 
@@ -382,6 +385,7 @@ void ruido_fm1_cpu1_loop(void) {
         }
 
         if (g_ruido_ic_ctrl.c1FallbackActive.load(std::memory_order_acquire) != 0u) {
+            core->drainInFlightSpan();
             ++idleSpins;
             __asm__ volatile("nop\n\tnop" ::: "memory");
             continue;
@@ -406,6 +410,7 @@ void ruido_fm1_cpu1_loop(void) {
 
         if (g_ruido_ic_ctrl.c1BenchReq.load(std::memory_order_acquire) != 0u) {
             idleSpins = 0u;
+            core->drainInFlightSpan();
             const uint32_t dt = runCore1Bench64(core, buses);
             if (pollSramCanaryFault(16u)) {
                 parkOnCore1SelfFault();
@@ -432,8 +437,12 @@ void ruido_fm1_cpu1_loop(void) {
         }
         idleSpins = 0u;
 
+        // Keep the trailing 32-frame ZDF filter span continuously in-flight on Core 0 across
+        // consecutive 64-frame blocks so 100% of chunks overlap Core 0 filtering with Core 1
+        // TPDF quantization + ring commit + next-chunk oscillator/circuit synthesis, while still
+        // publishing every 64-frame block immediately (1.45 ms cadence, zero batch hold-back).
         const uint32_t t0 = *kTimer4CntReg;
-        renderQuantizedBlock64(*slot);
+        renderQuantizedBlock64(*slot, rt->soloHalfRateActive == 0u);
         const uint32_t dt = *kTimer4CntReg - t0;
 
         if (pollSramCanaryFault(16u)) {

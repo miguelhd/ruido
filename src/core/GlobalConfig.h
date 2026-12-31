@@ -28,6 +28,12 @@ enum class MidiTransportMode : uint8_t {
     RunStop = 2,   // 0xFA/0xFB starts audio output (masterRun=true); 0xFC stops audio output
 };
 
+// External MIDI continuous CC takeover behavior in GLOBAL CONFIG.
+enum class MidiCcMode : uint8_t {
+    Pickup = 0, // Default: soft-takeover catches smoothly when crossing live value
+    Jump = 1,   // Optional: immediate jump to incoming CC value
+};
+
 // Modular external MIDI Note & Trigger routing (TRS MIDI In, USB-C MIDI, and BLE-MIDI).
 enum class MidiNoteMode : uint8_t {
     ChordGate = 0,  // Default: transpose KNOB 1-4 interval cluster gated together
@@ -61,9 +67,8 @@ inline constexpr std::array<const char*, kNumPressureTouchLevels> kPressureTouch
     "VERY HIGH", "HIGH", "MEDIUM", "LOW", "VERY LOW",
 };
 
-// Canonical Ruido firmware release version & FM-1 OTA package identity (`FM-1_312`).
+// Canonical Ruido firmware release version string (`src/core/Version.h`).
 inline constexpr char kRuidoVersionStr[] = RUIDO_VERSION_STR;
-inline constexpr char kRuidoPackageIdStr[] = RUIDO_PACKAGE_ID_STR;
 
 // Active sub-screen inside the right-panel GLO `GLOBAL CONFIG` overlay.
 inline constexpr uint8_t kFactoryResetConfirmTicks = 24u; // 6 CW detents (24 X4 quadrature ticks)
@@ -75,6 +80,7 @@ enum class ConfigSubView : uint8_t {
     FactoryResetDone = 3,
     CleanInitDone = 4,
     Credits = 5,
+    Midi = 6,
 };
 
 constexpr bool isResetConfirmSubView(ConfigSubView v) noexcept {
@@ -109,29 +115,47 @@ constexpr const char* midiTransportShortLabel(MidiTransportMode mode) noexcept {
     return "OFF";
 }
 
-// Scalable descriptor IDs for the right-panel GLO vertical GLOBAL CONFIG list menu (9 rows:
-// keeps MIDI Clock, Run/Stop, and Channel discoverable in GLO while synced 1-to-1 with SEQ).
+// Top-level descriptor IDs for the right-panel GLO `GLOBAL CONFIG` list menu (7 rows, with all
+// external MIDI settings consolidated into the `MIDI` submenu).
 enum class ConfigItemId : uint8_t {
     OutputRouting = 0,
     PressureTouch = 1,
     MuteMode = 2,
     SnapMode = 3,
-    ClockSync = 4,
-    MidiTransport = 5,
-    MidiChannel = 6,
-    FactoryReset = 7,
-    Credits = 8,
-    Count = 9
+    Midi = 4,
+    FactoryReset = 5,
+    Credits = 6,
+    Count = 7
 };
 
 inline constexpr size_t kNumGlobalConfigItems = static_cast<size_t>(ConfigItemId::Count);
+inline constexpr uint8_t kDefaultMidiKeybedChannel = 16u;
 
 constexpr bool isGlobalConfigActionItem(ConfigItemId id) noexcept {
-    return id == ConfigItemId::FactoryReset || id == ConfigItemId::Credits;
+    return id == ConfigItemId::Midi || id == ConfigItemId::FactoryReset ||
+           id == ConfigItemId::Credits;
 }
+
+// Descriptor IDs for the `GLOBAL CONFIG -> MIDI` (`MIDI CONFIG`) submenu.
+enum class MidiConfigItemId : uint8_t {
+    MainChannel = 0,
+    MacroChannel = 1,
+    ClockSync = 2,
+    MidiTransport = 3,
+    MidiCcMode = 4,
+    MidiOut = 5,
+    Count = 6
+};
+
+inline constexpr size_t kNumMidiConfigItems = static_cast<size_t>(MidiConfigItemId::Count);
 
 inline constexpr std::array<const char*, 17> kMidiChannelLabels = {
     "OMNI", "CH 1",  "CH 2",  "CH 3",  "CH 4",  "CH 5",  "CH 6",  "CH 7",  "CH 8",
+    "CH 9", "CH 10", "CH 11", "CH 12", "CH 13", "CH 14", "CH 15", "CH 16",
+};
+
+inline constexpr std::array<const char*, 17> kMidiKeybedChannelLabels = {
+    "OFF",  "CH 1",  "CH 2",  "CH 3",  "CH 4",  "CH 5",  "CH 6",  "CH 7",  "CH 8",
     "CH 9", "CH 10", "CH 11", "CH 12", "CH 13", "CH 14", "CH 15", "CH 16",
 };
 
@@ -140,7 +164,10 @@ struct GlobalConfigState {
     KeySwitchMode snapMode = KeySwitchMode::Latching;
     ClockSyncMode clockSync = ClockSyncMode::Auto;
     MidiTransportMode midiTransport = MidiTransportMode::Off;
-    uint8_t midiChannel = 0u; // 0 = OMNI, 1..16 = MIDI Channel 1..16
+    uint8_t midiChannel = 0u;                              // 0 = OMNI, 1..16 = MIDI Channel 1..16
+    uint8_t midiKeybedChannel = kDefaultMidiKeybedChannel; // 0 = OFF, 1..16 = CH 1..16
+    MidiCcMode midiCcMode = MidiCcMode::Pickup;            // Default: clickless soft-takeover
+    bool midiOutEnabled = false;                           // Default: OFF (no unsolicited MIDI Out)
     MidiNoteMode midiNoteMode = MidiNoteMode::ChordGate;
     uint8_t midiLpgDecayCc72 = kDefaultMidiLpgDecayCc72; // 0..127 -> 15 ms..1.5 s vactrol tail
     PressureTouch pressureTouch = PressureTouch::Medium;
@@ -158,6 +185,16 @@ constexpr bool acceptsMidiChannel(uint8_t configuredChannel, uint8_t statusByte)
     return static_cast<uint8_t>((statusByte & 0x0Fu) + 1u) == configuredChannel;
 }
 
+// Returns true when a MIDI Channel Voice status byte (`0x80..0xEF`) lands on `midiKeybedChannel`
+// (`1..16`; returns false when `0 = OFF`).
+constexpr bool isMidiKeybedChannel(uint8_t configuredKeybedChannel, uint8_t statusByte) noexcept {
+    if (configuredKeybedChannel == 0u || configuredKeybedChannel > 16u || statusByte < 0x80u ||
+        statusByte >= 0xF0u) {
+        return false;
+    }
+    return static_cast<uint8_t>((statusByte & 0x0Fu) + 1u) == configuredKeybedChannel;
+}
+
 constexpr const char* globalConfigItemLabel(ConfigItemId id) noexcept {
     switch (id) {
     case ConfigItemId::OutputRouting:
@@ -168,12 +205,8 @@ constexpr const char* globalConfigItemLabel(ConfigItemId id) noexcept {
         return "Scene Mode";
     case ConfigItemId::PressureTouch:
         return "Key Sensitivity";
-    case ConfigItemId::ClockSync:
-        return "MIDI Clock In";
-    case ConfigItemId::MidiTransport:
-        return "MIDI Run/Stop";
-    case ConfigItemId::MidiChannel:
-        return "MIDI Channel In";
+    case ConfigItemId::Midi:
+        return "MIDI";
     case ConfigItemId::FactoryReset:
         return "Factory Reset";
     case ConfigItemId::Credits:
@@ -189,14 +222,10 @@ constexpr int32_t globalConfigMaxIndex(ConfigItemId id) noexcept {
     case ConfigItemId::OutputRouting:
     case ConfigItemId::MuteMode:
     case ConfigItemId::SnapMode:
-    case ConfigItemId::ClockSync:
         return 1;
-    case ConfigItemId::MidiTransport:
-        return 2;
-    case ConfigItemId::MidiChannel:
-        return 16;
     case ConfigItemId::PressureTouch:
         return static_cast<int32_t>(kNumPressureTouchLevels) - 1;
+    case ConfigItemId::Midi:
     case ConfigItemId::FactoryReset:
     case ConfigItemId::Credits:
     case ConfigItemId::Count:
@@ -219,12 +248,7 @@ constexpr int32_t globalConfigGetIndex(ConfigItemId id, const GlobalConfigState&
         return (raw < kNumPressureTouchLevels) ? static_cast<int32_t>(raw)
                                                : static_cast<int32_t>(PressureTouch::Medium);
     }
-    case ConfigItemId::ClockSync:
-        return (config.clockSync == ClockSyncMode::Internal) ? 0 : 1;
-    case ConfigItemId::MidiTransport:
-        return static_cast<int32_t>(config.midiTransport);
-    case ConfigItemId::MidiChannel:
-        return static_cast<int32_t>((config.midiChannel <= 16u) ? config.midiChannel : 0u);
+    case ConfigItemId::Midi:
     case ConfigItemId::FactoryReset:
     case ConfigItemId::Credits:
     case ConfigItemId::Count:
@@ -262,26 +286,7 @@ inline bool globalConfigSetIndex(ConfigItemId id, int32_t idx, GlobalConfigState
         config.pressureTouch = next;
         return changed;
     }
-    case ConfigItemId::ClockSync: {
-        const ClockSyncMode next = (idx > 0) ? ClockSyncMode::Auto : ClockSyncMode::Internal;
-        const bool changed = (config.clockSync != next);
-        config.clockSync = next;
-        return changed;
-    }
-    case ConfigItemId::MidiTransport: {
-        const MidiTransportMode next = (idx <= 0)   ? MidiTransportMode::Off
-                                       : (idx == 1) ? MidiTransportMode::PhaseOnly
-                                                    : MidiTransportMode::RunStop;
-        const bool changed = (config.midiTransport != next);
-        config.midiTransport = next;
-        return changed;
-    }
-    case ConfigItemId::MidiChannel: {
-        const auto next = static_cast<uint8_t>((idx <= 0) ? 0 : ((idx > 16) ? 16 : idx));
-        const bool changed = (config.midiChannel != next);
-        config.midiChannel = next;
-        return changed;
-    }
+    case ConfigItemId::Midi:
     case ConfigItemId::FactoryReset:
     case ConfigItemId::Credits:
     case ConfigItemId::Count:
@@ -305,19 +310,145 @@ constexpr const char* globalConfigValueLabel(ConfigItemId id, const GlobalConfig
                                         ? raw
                                         : static_cast<uint8_t>(PressureTouch::Medium)];
     }
-    case ConfigItemId::ClockSync:
-        return (config.clockSync == ClockSyncMode::Internal) ? "OFF" : "AUTO";
-    case ConfigItemId::MidiTransport:
-        return midiTransportShortLabel(config.midiTransport);
-    case ConfigItemId::MidiChannel: {
-        const uint8_t ch = (config.midiChannel <= 16u) ? config.midiChannel : 0u;
-        return kMidiChannelLabels[ch];
-    }
+    case ConfigItemId::Midi:
+        return "CONFIG >";
     case ConfigItemId::FactoryReset:
         return "RESET >";
     case ConfigItemId::Credits:
         return "v" RUIDO_VERSION_STR " >";
     case ConfigItemId::Count:
+        break;
+    }
+    return "";
+}
+
+constexpr const char* midiConfigItemLabel(MidiConfigItemId id) noexcept {
+    switch (id) {
+    case MidiConfigItemId::MainChannel:
+        return "Main Channel";
+    case MidiConfigItemId::MacroChannel:
+        return "Macro Channel";
+    case MidiConfigItemId::ClockSync:
+        return "Clock In";
+    case MidiConfigItemId::MidiTransport:
+        return "Run/Stop";
+    case MidiConfigItemId::MidiCcMode:
+        return "CC Mode";
+    case MidiConfigItemId::MidiOut:
+        return "MIDI Out";
+    case MidiConfigItemId::Count:
+        break;
+    }
+    return "";
+}
+
+constexpr int32_t midiConfigMaxIndex(MidiConfigItemId id) noexcept {
+    switch (id) {
+    case MidiConfigItemId::MainChannel:
+    case MidiConfigItemId::MacroChannel:
+        return 16;
+    case MidiConfigItemId::ClockSync:
+    case MidiConfigItemId::MidiCcMode:
+    case MidiConfigItemId::MidiOut:
+        return 1;
+    case MidiConfigItemId::MidiTransport:
+        return 2;
+    case MidiConfigItemId::Count:
+        break;
+    }
+    return 0;
+}
+
+constexpr int32_t midiConfigGetIndex(MidiConfigItemId id,
+                                     const GlobalConfigState& config) noexcept {
+    switch (id) {
+    case MidiConfigItemId::MainChannel:
+        return static_cast<int32_t>((config.midiChannel <= 16u) ? config.midiChannel : 0u);
+    case MidiConfigItemId::MacroChannel:
+        return static_cast<int32_t>((config.midiKeybedChannel <= 16u) ? config.midiKeybedChannel
+                                                                      : kDefaultMidiKeybedChannel);
+    case MidiConfigItemId::ClockSync:
+        return (config.clockSync == ClockSyncMode::Internal) ? 0 : 1;
+    case MidiConfigItemId::MidiTransport:
+        return static_cast<int32_t>(config.midiTransport);
+    case MidiConfigItemId::MidiCcMode:
+        return (config.midiCcMode == MidiCcMode::Jump) ? 1 : 0;
+    case MidiConfigItemId::MidiOut:
+        return config.midiOutEnabled ? 1 : 0;
+    case MidiConfigItemId::Count:
+        break;
+    }
+    return 0;
+}
+
+inline bool midiConfigSetIndex(MidiConfigItemId id, int32_t idx,
+                               GlobalConfigState& config) noexcept {
+    switch (id) {
+    case MidiConfigItemId::MainChannel: {
+        const auto next = static_cast<uint8_t>((idx <= 0) ? 0 : ((idx > 16) ? 16 : idx));
+        const bool changed = (config.midiChannel != next);
+        config.midiChannel = next;
+        return changed;
+    }
+    case MidiConfigItemId::MacroChannel: {
+        const auto next = static_cast<uint8_t>((idx <= 0) ? 0 : ((idx > 16) ? 16 : idx));
+        const bool changed = (config.midiKeybedChannel != next);
+        config.midiKeybedChannel = next;
+        return changed;
+    }
+    case MidiConfigItemId::ClockSync: {
+        const ClockSyncMode next = (idx > 0) ? ClockSyncMode::Auto : ClockSyncMode::Internal;
+        const bool changed = (config.clockSync != next);
+        config.clockSync = next;
+        return changed;
+    }
+    case MidiConfigItemId::MidiTransport: {
+        const MidiTransportMode next = (idx <= 0)   ? MidiTransportMode::Off
+                                       : (idx == 1) ? MidiTransportMode::PhaseOnly
+                                                    : MidiTransportMode::RunStop;
+        const bool changed = (config.midiTransport != next);
+        config.midiTransport = next;
+        return changed;
+    }
+    case MidiConfigItemId::MidiCcMode: {
+        const MidiCcMode next = (idx > 0) ? MidiCcMode::Jump : MidiCcMode::Pickup;
+        const bool changed = (config.midiCcMode != next);
+        config.midiCcMode = next;
+        return changed;
+    }
+    case MidiConfigItemId::MidiOut: {
+        const bool next = (idx > 0);
+        const bool changed = (config.midiOutEnabled != next);
+        config.midiOutEnabled = next;
+        return changed;
+    }
+    case MidiConfigItemId::Count:
+        break;
+    }
+    return false;
+}
+
+constexpr const char* midiConfigValueLabel(MidiConfigItemId id,
+                                           const GlobalConfigState& config) noexcept {
+    switch (id) {
+    case MidiConfigItemId::MainChannel: {
+        const uint8_t ch = (config.midiChannel <= 16u) ? config.midiChannel : 0u;
+        return kMidiChannelLabels[ch];
+    }
+    case MidiConfigItemId::MacroChannel: {
+        const uint8_t ch = (config.midiKeybedChannel <= 16u) ? config.midiKeybedChannel
+                                                             : kDefaultMidiKeybedChannel;
+        return kMidiKeybedChannelLabels[ch];
+    }
+    case MidiConfigItemId::ClockSync:
+        return (config.clockSync == ClockSyncMode::Internal) ? "OFF" : "AUTO";
+    case MidiConfigItemId::MidiTransport:
+        return midiTransportShortLabel(config.midiTransport);
+    case MidiConfigItemId::MidiCcMode:
+        return (config.midiCcMode == MidiCcMode::Jump) ? "JUMP" : "PICKUP";
+    case MidiConfigItemId::MidiOut:
+        return config.midiOutEnabled ? "ON" : "OFF";
+    case MidiConfigItemId::Count:
         break;
     }
     return "";
@@ -362,16 +493,21 @@ inline DeviceSettingsBlob encodeDeviceSettings(const GlobalConfigState& config,
                                                float internalBpm = kDefaultClockBpm) noexcept {
     DeviceSettingsBlob blob{};
     blob.version = 1u;
-    blob.activeSnapshotSlot = static_cast<uint8_t>(activeSlot & 3u);
+    const uint8_t kbCh =
+        (config.midiKeybedChannel <= 16u) ? config.midiKeybedChannel : kDefaultMidiKeybedChannel;
+    const uint8_t kbEnc = static_cast<uint8_t>((kbCh + 1u) & 0x1Fu); // 1 = OFF, 2..17 = CH 1..16
+    const uint8_t jumpBit = (config.midiCcMode == MidiCcMode::Jump) ? 0x80u : 0x00u;
+    blob.activeSnapshotSlot = static_cast<uint8_t>((activeSlot & 3u) | (kbEnc << 2u) | jumpBit);
     const auto rawModel = static_cast<uint8_t>(model);
-    blob.keyboardModel = (rawModel < static_cast<uint8_t>(KeyboardModel::Count)) ? rawModel : 0u;
+    const uint8_t modelBits =
+        (rawModel < static_cast<uint8_t>(KeyboardModel::Count)) ? rawModel : 0u;
+    const uint8_t midiOutBits = 0x10u | (config.midiOutEnabled ? 0x04u : 0x00u);
+    blob.keyboardModel = static_cast<uint8_t>((modelBits & 3u) | midiOutBits);
     uint8_t flags = 0u;
     if (global.monoCollapse) {
         flags |= (1u << 0u);
     }
-    if (global.pitchPressureMode) {
-        flags |= (1u << 1u);
-    }
+    // Bit 1 (1u << 1u) reserved as 0 (retired pitchPressureMode).
     if (config.muteMode == KeySwitchMode::Latching) {
         flags |= (1u << 2u);
     }
@@ -420,11 +556,18 @@ inline bool decodeDeviceSettings(const DeviceSettingsBlob& blob, GlobalConfigSta
         return false;
     }
     outActiveSlot = static_cast<uint8_t>(blob.activeSnapshotSlot & 3u);
-    outModel = (blob.keyboardModel < static_cast<uint8_t>(KeyboardModel::Count))
-                   ? static_cast<KeyboardModel>(blob.keyboardModel)
+    const uint8_t kbEnc = static_cast<uint8_t>((blob.activeSnapshotSlot >> 2u) & 0x1Fu);
+    outConfig.midiKeybedChannel = (kbEnc >= 1u && kbEnc <= 17u) ? static_cast<uint8_t>(kbEnc - 1u)
+                                                                : kDefaultMidiKeybedChannel;
+    outConfig.midiCcMode =
+        ((blob.activeSnapshotSlot & 0x80u) != 0u) ? MidiCcMode::Jump : MidiCcMode::Pickup;
+    const uint8_t rawModelBits = static_cast<uint8_t>(blob.keyboardModel & 3u);
+    outModel = (rawModelBits < static_cast<uint8_t>(KeyboardModel::Count))
+                   ? static_cast<KeyboardModel>(rawModelBits)
                    : KeyboardModel::LiveMixer;
+    outConfig.midiOutEnabled = ((blob.keyboardModel & 0x14u) == 0x14u);
     inOutGlobal.monoCollapse = (blob.configFlags & (1u << 0u)) != 0u;
-    inOutGlobal.pitchPressureMode = (blob.configFlags & (1u << 1u)) != 0u;
+    // Bit 1 (1u << 1u) ignored on load so legacy flash settings never lock pitch-pressure mode.
     outConfig.muteMode = ((blob.configFlags & (1u << 2u)) != 0u) ? KeySwitchMode::Latching
                                                                  : KeySwitchMode::Momentary;
     outConfig.snapMode = ((blob.configFlags & (1u << 4u)) != 0u) ? KeySwitchMode::Latching

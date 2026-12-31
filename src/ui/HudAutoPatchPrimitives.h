@@ -15,6 +15,9 @@ struct DiePose {
 struct Vec3 {
     float x, y, z;
 };
+struct Quat {
+    float w, x, y, z;
+};
 struct Mat3 {
     float m00, m01, m02, m10, m11, m12, m20, m21, m22;
 };
@@ -25,12 +28,15 @@ struct DieEdge {
     uint8_t a, b, faceA, faceB;
 };
 
-inline constexpr float kTumbleDurationSec = 0.52f;
+// Scales duration with spin angle so launch speed stays at ~800 deg/s while coasting un-braked.
+inline float tumbleDurationSec(float spinTurns) noexcept {
+    return clampf((4.5f / 2.22f) * spinTurns, 0.96f, 1.46f);
+}
 inline constexpr float kCenterX = 120.0f;
 inline constexpr float kCenterY = 105.0f;
-inline constexpr float kPerspScale = 272.0f;
-inline constexpr float kCamDist = 4.2f;
-inline constexpr float kFrontFaceNzThresh = 0.794654f / kCamDist; // ~0.1892f (inradius/dist)
+inline constexpr float kPerspScale = 536.0f;
+inline constexpr float kCamDist = 8.4f;
+inline constexpr float kFrontFaceNzThresh = 0.794654f / kCamDist; // ~0.0946f (inradius/dist)
 
 constexpr std::array<uint16_t, 64> makeSmokeLut() noexcept {
     std::array<uint16_t, 64> lut{};
@@ -58,14 +64,29 @@ constexpr std::array<uint16_t, 111> makeAuraXLut() noexcept {
 
 inline constexpr std::array<uint16_t, 111> kAuraXLut = makeAuraXLut();
 
-// 6 distinct oblique resting poses for the Platonic D20 (turns = deg / 360)
+constexpr std::array<uint16_t, 160> makeAuraYLut() noexcept {
+    std::array<uint16_t, 160> lut{};
+    for (size_t i = 0u; i < 160u; ++i) {
+        const float pyF = static_cast<float>(24u + i);
+        const float dy = pyF - (kCenterY + 2.0f);
+        const float yEnv = smoothstep01((pyF - 24.0f) * (1.0f / 18.0f)) *
+                           smoothstep01((183.0f - pyF) * (1.0f / 18.0f));
+        const float w = yEnv * cxExp(-(dy * dy) * (1.0f / 4200.0f));
+        lut[i] = static_cast<uint16_t>(256.0f * w + 0.5f);
+    }
+    return lut;
+}
+
+inline constexpr std::array<uint16_t, 160> kAuraYLut = makeAuraYLut();
+
+// 6 distinct face-up tabletop resting poses for the Platonic D20 (turns = deg / 360)
 inline constexpr std::array<DiePose, 6> kPoses{{
-    {-14.0f / 360.0f, -21.0f / 360.0f, 0.0f / 360.0f},
-    {22.0f / 360.0f, 154.0f / 360.0f, 8.0f / 360.0f},
-    {-46.0f / 360.0f, 38.0f / 360.0f, -6.0f / 360.0f},
-    {34.0f / 360.0f, -132.0f / 360.0f, 7.0f / 360.0f},
-    {-24.0f / 360.0f, 116.0f / 360.0f, -5.0f / 360.0f},
-    {52.0f / 360.0f, -58.0f / 360.0f, 6.0f / 360.0f},
+    {-7.8f / 360.0f, -14.2f / 360.0f, 18.1f / 360.0f},
+    {-6.9f / 360.0f, 151.1f / 360.0f, -24.1f / 360.0f},
+    {15.3f / 360.0f, -81.1f / 360.0f, 34.9f / 360.0f},
+    {-8.3f / 360.0f, 14.7f / 360.0f, -14.1f / 360.0f},
+    {12.0f / 360.0f, 95.8f / 360.0f, 6.0f / 360.0f},
+    {-5.6f / 360.0f, -167.5f / 360.0f, -36.1f / 360.0f},
 }};
 
 inline constexpr std::array<Vec3, 12> kVertices{{
@@ -114,44 +135,111 @@ inline constexpr std::array<DieEdge, 30> kEdges{{
     {8u, 9u, 17u, 19u},  {10u, 11u, 16u, 18u},
 }};
 
-inline float easeOutQuad(float t) noexcept {
-    const float u = 1.0f - clampf(t, 0.0f, 1.0f);
-    return 1.0f - u * u;
+// Exponential-cubic friction coast: matches original ~800 deg/s launch speed over 0..300 ms,
+// then decays exponentially (halving speed every ~170 ms) to a C2 rest (E'(1) = E''(1) = 0).
+inline float easeOutTumble(float t) noexcept {
+    const float tc = clampf(t, 0.0f, 1.0f);
+    const float u = 1.0f - tc;
+    return 1.0f - fastExpNeg(1.5f * tc) * (u * u * u);
 }
 
-inline float rollArcOffset(float tParam, float startYaw, float tgtYaw) noexcept {
-    if (tParam <= 0.0f || tParam >= 1.0f) {
+// Pure mathematical sin(2*pi*phase01) without LFO JFET saturation so sin^2 + cos^2 == 1.00000.
+inline float pureSin01(float phase01) noexcept {
+    float q = wrapLfoPhase01(phase01) + 0.25f;
+    if (q >= 1.0f) {
+        q -= 1.0f;
+    }
+    const float u = 1.0f - 4.0f * absf(q - 0.5f);
+    const float u2 = u * u;
+    return u * (1.57079633f + u2 * (-0.64596410f + u2 * (0.07953921f - 0.00437144f * u2)));
+}
+
+inline float fastAcos01(float x) noexcept {
+    const float c = clampf(x, 0.0f, 1.0f);
+    const float u = 1.0f - c;
+    if (u <= 1.0e-7f) {
         return 0.0f;
     }
-    const float spinSign = (tgtYaw < startYaw) ? -1.0f : 1.0f;
-    return spinSign * 0.08f * 4.0f * tParam * (1.0f - tParam);
+    const float root = u * fastInvSqrt(u);
+    return root * (1.5707288f + c * (-0.2121144f + c * (0.0742610f - 0.0187293f * c)));
 }
 
-inline float wrapSignedTurns(float turns) noexcept {
-    return wrapLfoPhase01(turns + 0.5f) - 0.5f;
-}
-
-inline Mat3 makeEulerMat3(float pitchTurns, float yawTurns, float rollTurns) noexcept {
-    const float p01 = wrapLfoPhase01(pitchTurns);
-    const float y01 = wrapLfoPhase01(yawTurns);
-    const float r01 = wrapLfoPhase01(rollTurns);
-    const float sp = evalAnalogSine(p01);
-    const float cp = evalAnalogSine(wrapLfoPhase01(p01 + 0.25f));
-    const float sy = evalAnalogSine(y01);
-    const float cy = evalAnalogSine(wrapLfoPhase01(y01 + 0.25f));
-    const float sr = evalAnalogSine(r01);
-    const float cr = evalAnalogSine(wrapLfoPhase01(r01 + 0.25f));
-    return Mat3{
-        cr * cy - sr * sp * sy,
-        -sr * cp,
-        cr * sy + sr * sp * cy,
-        sr * cy + cr * sp * sy,
-        cr * cp,
-        sr * sy - cr * sp * cy,
-        -cp * sy,
-        sp,
-        cp * cy,
+inline Quat mulQuat(const Quat& a, const Quat& b) noexcept {
+    return Quat{
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
     };
+}
+
+inline Quat normalizeQuat(const Quat& q) noexcept {
+    const float n2 = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
+    if (n2 <= 1.0e-8f) {
+        return Quat{1.0f, 0.0f, 0.0f, 0.0f};
+    }
+    const float inv = fastInvSqrt(n2);
+    return Quat{q.w * inv, q.x * inv, q.y * inv, q.z * inv};
+}
+
+inline Quat quatFromAxisTurns(const Vec3& axis, float turns) noexcept {
+    const float hp = wrapLfoPhase01(0.5f * turns);
+    const float s = pureSin01(hp);
+    const float c = pureSin01(hp + 0.25f);
+    return Quat{c, axis.x * s, axis.y * s, axis.z * s};
+}
+
+inline Quat quatFromEuler(float pitchTurns, float yawTurns, float rollTurns) noexcept {
+    const Quat qx = quatFromAxisTurns(Vec3{1.0f, 0.0f, 0.0f}, pitchTurns);
+    const Quat qy = quatFromAxisTurns(Vec3{0.0f, 1.0f, 0.0f}, yawTurns);
+    const Quat qz = quatFromAxisTurns(Vec3{0.0f, 0.0f, 1.0f}, rollTurns);
+    return normalizeQuat(mulQuat(qz, mulQuat(qx, qy)));
+}
+
+inline Quat poseQuat(size_t idx) noexcept {
+    const DiePose& p = kPoses[idx % kPoses.size()];
+    return quatFromEuler(p.pitchTurns, p.yawTurns, p.rollTurns);
+}
+
+inline Mat3 quatToMat3(const Quat& raw) noexcept {
+    const Quat q = normalizeQuat(raw);
+    const float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z;
+    const float xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z;
+    const float wx = q.w * q.x, wy = q.w * q.y, wz = q.w * q.z;
+    return Mat3{
+        1.0f - 2.0f * (yy + zz), 2.0f * (xy - wz),        2.0f * (xz + wy),
+        2.0f * (xy + wz),        1.0f - 2.0f * (xx + zz), 2.0f * (yz - wx),
+        2.0f * (xz - wy),        2.0f * (yz + wx),        1.0f - 2.0f * (xx + yy),
+    };
+}
+
+// Extracts the true constant 3D world-space rigid-body spin axis & turn count from qCur -> qTgt
+// so the D20 decelerates straight along its circular orbit with zero Euler/roll axis veer.
+inline void extractSpinGeodesic(const Quat& qCur, const Quat& qTgt, bool isUndo, Vec3& outAxis,
+                                float& outTurns) noexcept {
+    Quat dq = mulQuat(qTgt, Quat{qCur.w, -qCur.x, -qCur.y, -qCur.z});
+    if (dq.w < 0.0f) {
+        dq = Quat{-dq.w, -dq.x, -dq.y, -dq.z};
+    }
+    const float v2 = dq.x * dq.x + dq.y * dq.y + dq.z * dq.z;
+    if (v2 < 1.0e-8f) {
+        outAxis = Vec3{0.0f, isUndo ? -1.0f : 1.0f, 0.0f};
+        outTurns = 1.0f;
+        return;
+    }
+    const float invV = fastInvSqrt(v2);
+    Vec3 axis{dq.x * invV, dq.y * invV, dq.z * invV};
+    float turns = fastAcos01(dq.w) * (1.0f / kPi);
+    const bool wantPosY = !isUndo;
+    if ((axis.y >= 0.0f) != wantPosY) {
+        axis = Vec3{-axis.x, -axis.y, -axis.z};
+        turns = 1.0f - turns;
+    }
+    if (turns < 0.42f) {
+        turns += 1.0f;
+    }
+    outAxis = axis;
+    outTurns = turns;
 }
 
 inline Vec3 mulMat3(const Mat3& m, const Vec3& v) noexcept {
@@ -184,18 +272,12 @@ inline void drawAmbientSmokeAura(const MonoStripCanvas& canvas, float pulse01,
     if (peakAlpha < 0.4f) {
         return;
     }
+    const uint32_t peakAlphaQ8 = static_cast<uint32_t>(peakAlpha * 256.0f + 0.5f);
     const int pyS = (canvas.y0 > 24) ? canvas.y0 : 24;
     const int pyE = (canvas.y1 - 1 < 183) ? (canvas.y1 - 1) : 183;
     for (int py = pyS; py <= pyE; ++py) {
-        const float pyF = static_cast<float>(py);
-        const float dy = pyF - (kCenterY + 2.0f);
-        const float yEnv = smoothstep01((pyF - 24.0f) * (1.0f / 18.0f)) *
-                           smoothstep01((183.0f - pyF) * (1.0f / 18.0f));
-        if (yEnv <= 0.01f) {
-            continue;
-        }
-        const float rowWeight = peakAlpha * yEnv * fastExpNeg((dy * dy) * (1.0f / 4200.0f));
-        const uint32_t rowBaseQ8 = static_cast<uint32_t>(rowWeight * 256.0f + 0.5f);
+        const uint32_t rowBaseQ8 =
+            (peakAlphaQ8 * kAuraYLut[static_cast<size_t>(py - 24)] + 128u) >> 8u;
         if (rowBaseQ8 < 128u) {
             continue;
         }
@@ -231,14 +313,23 @@ inline void softUnionLinear(uint16_t& cell, uint32_t add) noexcept {
     cell = static_cast<uint16_t>((next > 4095u) ? 4095u : next);
 }
 
+inline constexpr float kEdgeCoreD2Scale = 28.0f;
+inline constexpr float kEdgeCoreMaxD2 = 63.0f / kEdgeCoreD2Scale; // ~2.25 px^2 (~0.76x width)
+inline constexpr float kEdgeSmokeD2Scale = 6.0f;
+inline constexpr float kEdgeSmokeMaxD2 = 63.0f / kEdgeSmokeD2Scale; // 10.5 px^2
+
 inline void splatPhotonSample(uint16_t& cell, float d2, uint32_t energyQ8, uint32_t smokeQ8,
                               bool hasSmoke) noexcept {
     uint32_t add = 0u;
-    if (d2 < 3.95f) {
-        add += (static_cast<uint32_t>(kGaussLut[static_cast<size_t>(d2 * 16.0f)]) * energyQ8) >> 8u;
+    if (d2 < kEdgeCoreMaxD2) {
+        add += (static_cast<uint32_t>(kGaussLut[static_cast<size_t>(d2 * kEdgeCoreD2Scale)]) *
+                energyQ8) >>
+               8u;
     }
-    if (hasSmoke) {
-        add += (static_cast<uint32_t>(kSmokeLut[static_cast<size_t>(d2 * 4.0f)]) * smokeQ8) >> 8u;
+    if (hasSmoke && d2 < kEdgeSmokeMaxD2) {
+        add += (static_cast<uint32_t>(kSmokeLut[static_cast<size_t>(d2 * kEdgeSmokeD2Scale)]) *
+                smokeQ8) >>
+               8u;
     }
     softUnionLinear(cell, add);
 }
@@ -324,21 +415,28 @@ inline void splatPhotonEdge(int y0, int y1, uint16_t* linScratch, float ax, floa
     if (energy <= 0.5f) {
         return;
     }
+    const bool hasSmoke = (smokeWeight > 0.02f);
+    const float pad = hasSmoke ? 3.3f : 1.6f;
+    // Reject edges outside this 4-row slice BEFORE running `fastInvSqrt` corner inset!
+    const float rawMinY = (ay < by ? ay : by) - pad;
+    const float rawMaxY = (ay > by ? ay : by) + pad;
+    if (rawMaxY < static_cast<float>(y0) || rawMinY >= static_cast<float>(y1)) {
+        return;
+    }
+
     const float dxRaw = bx - ax;
     const float dyRaw = by - ay;
     const float len2Raw = dxRaw * dxRaw + dyRaw * dyRaw;
-    if (len2Raw > 36.0f) {
+    if (len2Raw > 25.0f) {
         const float invLen = fastInvSqrt(len2Raw);
-        constexpr float kCornerInset = 1.4f;
+        constexpr float kCornerInset = 1.05f;
         ax += dxRaw * invLen * kCornerInset;
         ay += dyRaw * invLen * kCornerInset;
         bx -= dxRaw * invLen * kCornerInset;
         by -= dyRaw * invLen * kCornerInset;
     }
 
-    const bool hasSmoke = (smokeWeight > 0.02f);
-    const float pad = hasSmoke ? 4.0f : 2.0f;
-    const float maxD2 = hasSmoke ? 15.9f : 3.95f;
+    const float maxD2 = hasSmoke ? kEdgeSmokeMaxD2 : kEdgeCoreMaxD2;
     const float minYf = (ay < by ? ay : by) - pad;
     const float maxYf = (ay > by ? ay : by) + pad;
     if (maxYf < static_cast<float>(y0) || minYf >= static_cast<float>(y1)) {
@@ -400,8 +498,8 @@ inline void splatRoundedCorner(int y0, int y1, uint16_t* linScratch, float cx, f
         return;
     }
     const bool hasSmoke = (smokeWeight > 0.02f);
-    const float pad = hasSmoke ? 4.0f : 2.0f;
-    const float maxD2 = hasSmoke ? 15.9f : 3.95f;
+    const float pad = hasSmoke ? 3.3f : 1.6f;
+    const float maxD2 = hasSmoke ? kEdgeSmokeMaxD2 : kEdgeCoreMaxD2;
     const int py0 = (static_cast<int>(cy - pad) < y0) ? y0 : static_cast<int>(cy - pad);
     const int py1 = (static_cast<int>(cy + pad + 0.999f) > y1 - 1)
                         ? (y1 - 1)

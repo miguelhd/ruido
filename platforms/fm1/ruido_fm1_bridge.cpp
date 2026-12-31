@@ -37,7 +37,7 @@ constexpr size_t kStripPixels = ruido::kDisplayWidth * ruido::kScanlineStripHeig
 constexpr uint32_t kC1StallFallbackCallbacks = 16u;
 constexpr uint32_t kC1BenchTimeoutTicks = 20000u * 24u; // 20 ms @ 24 MHz TIMER4
 constexpr uint32_t kC1BenchMaxSpins = 5000000u;
-constexpr uint32_t kC1FlashHoldTimeoutTicks = 10000u * 24u; // 10 ms @ 24 MHz TIMER4
+constexpr uint32_t kC1FlashHoldTimeoutTicks = 25000u * 24u; // 25 ms @ 24 MHz TIMER4
 constexpr uint32_t kTicksPer64Sec = 1536000000u;            // 64 s * 24,000,000 Hz TIMER4 crystal
 constexpr float kInvTimer4Hz = 1.0f / 24000000.0f;
 volatile uint32_t* const kTimer4CntReg = reinterpret_cast<volatile uint32_t*>(0x00010804u);
@@ -208,16 +208,10 @@ void ruido_fm1_construct(uint32_t initial_master_q12) {
     ui->armBootIntro();
     usbRs->reset();
 
-    g_last_seen_c1_blocks = 0u;
-    g_c1_stall_callbacks = 0u;
-    g_last_out_l = 0;
-    g_last_out_r = 0;
-    g_midi_t4_anchored = 0u;
-    g_midi_t4_prev = 0u;
-    g_midi_t4_mod64 = 0u;
-    g_midi_rt_events = 0u;
-    g_last_empty_assist_t4 = 0u;
-    g_assist_t4_valid = 0u;
+    g_last_seen_c1_blocks = g_c1_stall_callbacks = 0u;
+    g_last_out_l = g_last_out_r = 0;
+    g_midi_t4_anchored = g_assist_t4_valid = 0u;
+    g_midi_t4_prev = g_midi_t4_mod64 = g_midi_rt_events = g_last_empty_assist_t4 = 0u;
     g_nvs_state.reset();
     refreshGate43StatusWords();
 }
@@ -294,9 +288,8 @@ uint32_t ruido_fm1_measure_bench64_ticks(void) {
 
 void ruido_fm1_restore_default_patch(void) {
     auto* ctrl = controller();
-    auto* buses = ruidoSharedBuses();
     /* Re-publish NVS-restored controller state and snap Core 1 smoothers after boot benchmarks */
-    buses->controlBus.publish(ctrl->state());
+    ruidoSharedBuses()->controlBus.publish(ctrl->state());
     ruido::fm1::callC1Far(ruido_fm1_set_bench_stress, 0u);
     panel()->reset(g_latest_master_gain);
     panel()->syncMasterPot(*ctrl, g_latest_master_gain);
@@ -308,8 +301,7 @@ void ruido_fm1_restore_default_patch(void) {
     ruido::fm1::callC1Far(ruido_fm1_c1_snap_latest);
     renderer()->reset();
     renderer()->armBootIntro();
-    g_last_out_l = 0;
-    g_last_out_r = 0;
+    g_last_out_l = g_last_out_r = 0;
     g_midi_t4_anchored = 0u;
     g_midi_rt_events = 0u;
     g_nvs_state.clearPendingAfterRestore();
@@ -635,6 +627,12 @@ void ruido_fm1_on_midi_msg(uint8_t status_byte, uint8_t data1, uint8_t data2) {
     if (g_ruido_ic_ctrl.engineReady.load(std::memory_order_acquire) != 0u) {
         controller()->onMidiMessage(status_byte, data1, data2);
     }
+}
+
+uint32_t ruido_fm1_pop_midi_out(void) {
+    return (g_ruido_ic_ctrl.engineReady.load(std::memory_order_acquire) != 0u)
+               ? controller()->popMidiOutPacked()
+               : 0u;
 }
 
 void ruido_fm1_tick_and_prepare_ms(uint32_t elapsed_ms) {

@@ -5,11 +5,11 @@
 #include "core/KeyPunchSpec.h"
 #include "core/KeyboardModelSpec.h"
 #include "core/LfoMath.h"
-#include "ui/FontSansAA.h"
 #include "ui/HudFormat.h"
 #include "ui/HudKeybedInspector.h"
 #include "ui/HudShiftMap.h"
 #include "ui/MonoCanvas.h"
+#include "ui/TypographyStyle.h"
 
 namespace ruido {
 
@@ -256,11 +256,7 @@ float HudKeybedView::brightnessScale() const noexcept {
 }
 
 void HudKeybedView::update(float dtClamped, const EngineControlState& control,
-                           const HudState& rawHud,
-                           const std::array<float, kNumOscillators>& voicePeak,
-                           uint8_t stutterGateMask, float rhythmPhase01) noexcept {
-    (void)voicePeak;
-    (void)stutterGateMask;
+                           const HudState& rawHud, float rhythmPhase01) noexcept {
 
     const bool anyKeyDown = (rawHud.heldBlackMask | rawHud.heldWhiteMask) != 0u;
     const bool selLikeOpen = rawHud.selPageOpen && !rawHud.shiftHeld;
@@ -355,18 +351,22 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
     const auto modelIdx = static_cast<uint8_t>(frameHud.keyboardModel);
     constexpr uint8_t kModelCount = static_cast<uint8_t>(KeyboardModel::Count);
 
-    // 1. Swappable Model Carousel & Clean Subtitle (`y = 33..59`)
+    // 1. Swappable Model Carousel & Clean Subtitle (`y = 34..59`)
     if (y1 > 30 && y0 < 62) {
+        constexpr int kCarouselArrowLeftX = 18;
+        constexpr int kCarouselArrowRightX = 222;
+        constexpr int kCarouselHeadingY = 34;
         if (modelIdx > 0u) {
-            cv.drawSans(kFontSansMedium, kKeybedCarouselArrowLeftX, kKeybedCarouselArrowY, "<",
-                        132u, 0);
+            cv.drawSans(kTypoSectionHeadingFont, kCarouselArrowLeftX, kCarouselHeadingY, "<",
+                        kTypoFooterLum, 0);
         }
         if (modelIdx + 1u < kModelCount) {
-            cv.drawSansRight(kFontSansMedium, kKeybedCarouselArrowRightX, kKeybedCarouselArrowY,
-                             ">", 132u, 0);
+            cv.drawSansRight(kTypoSectionHeadingFont, kCarouselArrowRightX, kCarouselHeadingY, ">",
+                             kTypoFooterLum, 0);
         }
-        cv.drawSansCentered(kFontSansBold, 120, kKeybedCarouselTitleY, spec.title, 255u, 0);
-        cv.drawSansCentered(kFontSansSmall, 120, 50, spec.subtitle, 168u, 1);
+        cv.drawSansCentered(kTypoSectionHeadingFont, 120, kCarouselHeadingY, spec.title,
+                            kTypoSectionHeadingLum, 0);
+        cv.drawSansCentered(kTypoSubtitleFont, 120, 50, spec.subtitle, kTypoSubtitleLum, 0);
     }
 
     // 2. Top-Row Brackets: 3 Pressure Clusters across Left Bay + LATCH / TAP / SHIFT above Right
@@ -380,7 +380,7 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
             }
             const float zoneGlow = glowSum * (1.0f / static_cast<float>(span.keyCount));
             const float brkLum = 56.0f + 92.0f * clampf(zoneGlow, 0.0f, 1.0f);
-            cv.drawSansCentered(kFontSansSmall, span.labelX, 72, spec.topZones[z], 214u, 0);
+            cv.drawSansCentered(kTypoLabelFont, span.labelX, 72, spec.topZones[z], kTypoRestLum, 0);
             cv.drawHorizontalFilament(span.xL, span.xR, 87.0f, brkLum, 0.58f, true);
             cv.drawVerticalSlit(span.xL, 87.0f, 89.6f, brkLum);
             cv.drawVerticalSlit(span.xR, 87.0f, 89.6f, brkLum);
@@ -393,20 +393,20 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
         if (frameHud.keyboardModel == KeyboardModel::RhythmLab) {
             const float tapKeyX = blackKeyDiagramCenterX(kTapBlackKeyIdx);
             const float tapLum = 56.0f + 92.0f * clampf(blackGlow_[kTapBlackKeyIdx], 0.0f, 1.0f);
-            cv.drawSansCentered(kFontSansSmall, 159, 72, "LATCH", 214u, 0);
+            cv.drawSansCentered(kTypoLabelFont, 159, 72, "LATCH", kTypoRestLum, 0);
             cv.drawVerticalSlit(159.0f, 84.5f, 87.0f, latchLum);
             cv.drawHorizontalFilament(159.0f, latchKeyX, 87.0f, latchLum, 0.58f, false);
             cv.drawVerticalSlit(latchKeyX, 87.0f, 89.6f, latchLum);
 
-            cv.drawSansCentered(kFontSansSmall, 193, 72, "TAP", 214u, 0);
+            cv.drawSansCentered(kTypoLabelFont, 193, 72, "TAP", kTypoRestLum, 0);
             cv.drawVerticalSlit(tapKeyX, 84.5f, 89.6f, tapLum);
         } else {
-            cv.drawSansCentered(kFontSansSmall, static_cast<int>(latchKeyX + 0.5f), 72, "LATCH",
-                                214u, 0);
+            cv.drawSansCentered(kTypoLabelFont, static_cast<int>(latchKeyX + 0.5f), 72, "LATCH",
+                                kTypoRestLum, 0);
             cv.drawVerticalSlit(latchKeyX, 84.5f, 89.6f, latchLum);
         }
-        cv.drawSansCentered(kFontSansSmall, static_cast<int>(shiftKeyX + 0.5f), 72, "SHIFT", 214u,
-                            0);
+        cv.drawSansCentered(kTypoLabelFont, static_cast<int>(shiftKeyX + 0.5f), 72, "SHIFT",
+                            kTypoRestLum, 0);
         cv.drawVerticalSlit(shiftKeyX, 84.5f, 89.6f, shiftLum);
     }
 
@@ -430,9 +430,9 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
             cv.drawVerticalSlit(xL, kKeybedBracketTickTopY, kKeybedBracketY, brkLum);
             cv.drawVerticalSlit(xR, kKeybedBracketTickTopY, kKeybedBracketY, brkLum);
             const char* lbl = spec.bottomZones[z];
-            const int trk = (measureSansText(kFontSansSmall, lbl, 0) > 46) ? -1 : 0;
-            cv.drawSansCentered(kFontSansSmall, static_cast<int>(cxF + 0.5f), kKeybedBracketLabelY,
-                                lbl, 222u, trk);
+            const int trk = (measureSansText(kTypoLabelFont, lbl, 0) > 46) ? -1 : 0;
+            cv.drawSansCentered(kTypoLabelFont, static_cast<int>(cxF + 0.5f), kKeybedBracketLabelY,
+                                lbl, kTypoRestLum, trk);
         }
     }
 
@@ -447,11 +447,11 @@ void HudKeybedView::compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alph
                                ? keyPunchGuidanceDesc(frameHud.activePunch)
                                : "";
         if (desc[0] != '\0') {
-            cv.drawSansCentered(kFontSansSmall, 120, showPressBar ? 208 : kKeybedFooterSingleY,
-                                desc, 195u, 0);
+            cv.drawSansCentered(kTypoFooterFont, 120, showPressBar ? 208 : kTypoFooterSingleY, desc,
+                                kTypoSectionHeadingLum, 0);
         } else {
-            cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterSingleY,
-                                "TAP SEL OR TURN SELECT TO SWITCH", kKeybedFooterLine1Lum, 0);
+            cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterSingleY,
+                                "TAP SEL OR TURN SELECT TO SWITCH", kTypoFooterLum, 0);
         }
     }
 }

@@ -11,7 +11,6 @@ namespace {
 
 constexpr float kPotPoleTauSec = 0.0140f;      // 2-pole C^1 pot glide (~28 ms mean, 0% overshoot)
 constexpr float kMasterTrimTauSec = 0.0040f;   // 4.0 ms real-time analog MASTER volume pot glide
-constexpr float kControlSlewSec = 0.0050f;     // 5.0 ms mode/switch crossfade
 constexpr float kVactrolSlewSec = 0.0038f;     // 3.8 ms clickless mute/gate vactrol feel
 constexpr float kPressureAttackSec = 0.0045f;  // 4.5 ms snappy optocoupler LED turn-on
 constexpr float kPressureReleaseSec = 0.0260f; // 26.0 ms liquid CdS photoconductive decay
@@ -24,6 +23,7 @@ constexpr std::array<float, kNumOscillators> kWideFanPans = {-1.0f, -0.52f, 0.52
 } // namespace
 
 RUIDO_NOINLINE void DroneEngineCore::init(EngineSharedBuses& buses, float baseSampleRate) noexcept {
+    drainInFlightSpan();
     baseSampleRate_ = (baseSampleRate >= 16000.0f && baseSampleRate <= 384000.0f) ? baseSampleRate
                                                                                   : kBaseSampleRate;
     invBaseSampleRate_ = 1.0f / baseSampleRate_;
@@ -44,14 +44,13 @@ RUIDO_NOINLINE void DroneEngineCore::init(EngineSharedBuses& buses, float baseSa
     crushStates_ = {};
     rhythmState_.init(baseSampleRate_, kPunchBusSlewSec);
     stutterPhases_.fill(0x80000000u);
-    prevOscSamples_ = {0.0f, 0.0f, 0.0f, 0.0f};
-    prevCapRamp_ = {0.0f, 0.0f, 0.0f, 0.0f};
     voiceRisingMaskDelay_.fill(0u);
     voiceScopeDelay_ = {};
     voiceScopeDelayWrite_ = 0u;
     silentFilterMask_ = 0u;
     spanMeta_ = {};
     inFlightMetaIdx_ = 0u;
+    streamSpanSlot_ = 0u;
     hasInFlightSpan_ = false;
 
     // Smoothers step once per 44.118 kHz output audio frame (100% sample-accurate audio rate
@@ -77,7 +76,7 @@ RUIDO_NOINLINE void DroneEngineCore::init(EngineSharedBuses& buses, float baseSa
         sm.logSmoothers.setTimeConstant(kPotPoleTauSec, baseSampleRate_);
         sm.logSmoothers.snapChannel(0u, effectiveVoiceBaseHz(initState, i));
         sm.logSmoothers.snapChannel(1u, initState.voices[i].hpCutoffHz);
-        sm.logSmoothers.snapChannel(2u, initState.voices[i].lpCutoffHz);
+        sm.logSmoothers.snapChannel(2u, effectiveVoiceLpCutoffHz(initState, i));
         sm.logSmoothers.snapChannel(3u, initState.keyMod.voicePitchMul[i]);
         sm.potSmoothers.setTimeConstant(kPotPoleTauSec, baseSampleRate_);
         sm.potSmoothers.snapChannel(0u, initState.voices[i].pulseWidth);
@@ -107,8 +106,6 @@ RUIDO_NOINLINE void DroneEngineCore::init(EngineSharedBuses& buses, float baseSa
                           baseSampleRate_);
     masterRunSmoother_.init(initState.global.masterRun ? 1.0f : 0.0f, kMasterKillSec,
                             baseSampleRate_);
-    pitchModeSmoother_.init(initState.global.pitchPressureMode ? 1.0f : 0.0f, kControlSlewSec,
-                            baseSampleRate_);
     punchBusSmoothers_.setTimeConstant(kPunchBusSlewSec, baseSampleRate_);
     buses.telemetry.stutterGateMask.store(0x0Fu, std::memory_order_relaxed);
     buses.telemetry.rhythmPhase.store(0.0f, std::memory_order_relaxed);
@@ -122,6 +119,7 @@ RUIDO_NOINLINE void DroneEngineCore::reset(EngineSharedBuses& buses) noexcept {
 }
 
 RUIDO_NOINLINE void DroneEngineCore::snapParametersToLatest(EngineSharedBuses& buses) noexcept {
+    drainInFlightSpan();
     const EngineControlState& state = buses.controlBus.consumeLatest();
     lastControlPtr_ = &state;
     lastControlSeq_ = buses.controlBus.readSeq();
@@ -164,14 +162,13 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
             vp.drift * (1.0f - clampf(state.keyMod.ratioLockAmount, 0.0f, 1.0f)), 0.0f, 1.0f);
         const float hpHz = clampf(vp.hpCutoffHz, kFilterCutoffMinHz, kFilterCutoffMaxHz);
         const float hpRes = clampf(vp.hpResonance, 0.0f, 1.0f);
-        const float lpHz = clampf(vp.lpCutoffHz, kFilterCutoffMinHz, kFilterCutoffMaxHz);
+        const float lpHz =
+            clampf(effectiveVoiceLpCutoffHz(state, i), kFilterCutoffMinHz, kFilterCutoffMaxHz);
         const float lpRes = clampf(vp.lpResonance, 0.0f, 1.0f);
         const float amp = clampf(vp.amplitude, 0.0f, 1.0f);
         const float pan = clampf(vp.pan, -1.0f, 1.0f);
         const float rawPress = clampf(state.voicePressure[i], 0.0f, 1.0f);
-        const float midiMod = state.global.pitchPressureMode
-                                  ? 0.0f
-                                  : clampf(state.midi.voiceFilterMod[i], 0.0f, 1.0f);
+        const float midiMod = clampf(state.midi.voiceFilterMod[i], 0.0f, 1.0f);
         const float press = (rawPress > midiMod) ? rawPress : midiMod;
         const float gateTarget = vp.muted ? 0.0f : 1.0f;
         const float kGain = clampf(state.keyMod.voiceGainMul[i], 0.0f, 1.5f);
@@ -193,11 +190,11 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
             }
             const float vNorm = clampf(state.midi.voiceVelocity[i], 0.0f, 1.0f);
             const float velPeak =
-                clampf(0.24f + 0.76f * (1.0f - (1.0f - vNorm) * (1.0f - vNorm)), 0.24f, 1.0f);
+                clampf(0.48f + 0.52f * (1.0f - (1.0f - vNorm) * (1.0f - vNorm)), 0.48f, 1.0f);
             if (state.midi.voiceStrikeSeq[i] != lastMidiStrikeSeq_[i]) {
                 lastMidiStrikeSeq_[i] = state.midi.voiceStrikeSeq[i];
                 midiLpgPeak_[i] = velPeak;
-                midiAccentEnv_[i] = vNorm * (0.55f + 0.45f * vNorm);
+                midiAccentEnv_[i] = vNorm * (0.75f + 0.25f * vNorm);
                 midiLpgAttackMask_ |= vBit;
                 if (midiLpgEnv_[i] <= 0.005f) {
                     snapFreshMidiPitch = true;
@@ -233,18 +230,17 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
             sm.circuitDepths.snapChannel(1u, kFold);
             sm.circuitDepths.snapChannel(2u, kCrush);
             stutterPhases_[i] = 0x80000000u;
-            const float pm = state.global.pitchPressureMode ? 1.0f : 0.0f;
-            prevOscFreqHz_[i] = clampf(clampedBaseHz * kPitch * computeVoicePitchRatio(press, pm),
-                                       0.005f, kAudioFreqMaxHz * 4.0f);
+            prevOscFreqHz_[i] = clampf(clampedBaseHz * kPitch, 0.005f, kAudioFreqMaxHz * 4.0f);
         } else {
             if (snapFreshMidiPitch) {
                 sm.logSmoothers.snapChannel(0u, clampedBaseHz);
+                sm.logSmoothers.snapChannel(2u, lpHz);
                 prevOscFreqHz_[i] = clampedBaseHz;
             } else {
                 sm.logSmoothers.setTarget(0u, clampedBaseHz);
+                sm.logSmoothers.setTarget(2u, lpHz);
             }
             sm.logSmoothers.setTarget(1u, hpHz);
-            sm.logSmoothers.setTarget(2u, lpHz);
             sm.potSmoothers.setTarget(0u, pw);
             sm.potSmoothers.setTarget(1u, dr);
             sm.potSmoothers.setTarget(2u, hpRes);
@@ -277,13 +273,15 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
     const float trim = clampf(state.global.masterTrim, 0.0f, 1.5f);
     const float monoTarget = state.global.monoCollapse ? 1.0f : 0.0f;
     const float runTarget = state.global.masterRun ? 1.0f : 0.0f;
-    const float pitchTarget = state.global.pitchPressureMode ? 1.0f : 0.0f;
     const float dubLpfTarget = (state.keyMod.dubLpfDrop > state.midi.ccLowPassDrop)
                                    ? state.keyMod.dubLpfDrop
                                    : state.midi.ccLowPassDrop;
     const float screamTarget = (state.keyMod.filterScream > state.midi.ccFilterScream)
                                    ? state.keyMod.filterScream
                                    : state.midi.ccFilterScream;
+    const float hpfSweepTarget = (state.keyMod.masterHpfSweep > state.midi.ccHighPassSweep)
+                                     ? state.keyMod.masterHpfSweep
+                                     : state.midi.ccHighPassSweep;
     const std::array<float, 7> punchTargets = {
         clampf(state.keyMod.overloadSurge, 0.0f, 1.0f),
         clampf(dubLpfTarget, 0.0f, 1.0f),
@@ -291,7 +289,7 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
         clampf(state.keyMod.ringModMix, 0.0f, 1.0f),
         clampf(state.keyMod.hardSyncAmount, 0.0f, 1.0f),
         clampf(screamTarget, 0.0f, 1.0f),
-        clampf(state.keyMod.masterHpfSweep, 0.0f, 1.0f),
+        clampf(hpfSweepTarget, 0.0f, 1.0f),
     };
     stasisFreeze_ = state.keyMod.stasisFreeze;
 
@@ -300,7 +298,6 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
         masterTrimSmoother_.snapTo(trim);
         monoMixSmoother_.snapTo(monoTarget);
         masterRunSmoother_.snapTo(runTarget);
-        pitchModeSmoother_.snapTo(pitchTarget);
         for (size_t k = 0u; k < 7u; ++k) {
             punchBusSmoothers_.snapChannel(k, punchTargets[k]);
         }
@@ -310,7 +307,6 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
         masterTrimSmoother_.setTarget(trim);
         monoMixSmoother_.setTarget(monoTarget);
         masterRunSmoother_.setTarget(runTarget);
-        pitchModeSmoother_.setTarget(pitchTarget);
         for (size_t k = 0u; k < 7u; ++k) {
             punchBusSmoothers_.setTarget(k, punchTargets[k]);
         }
@@ -321,7 +317,7 @@ RUIDO_NOINLINE void DroneEngineCore::updateTargetsFromState(const EngineControlS
 }
 
 void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, float* outRight,
-                                   size_t numFrames) noexcept {
+                                   size_t numFrames, bool keepTailInFlight) noexcept {
     if (numFrames == 0u || outLeft == nullptr || outRight == nullptr) {
         return;
     }
@@ -350,13 +346,24 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
     const size_t maxSubBlock = fastMod ? 1u : 16u;
 #endif
 
-    size_t curSpanSlot = 0u;
-    hasInFlightSpan_ = false;
-    for (size_t baseFrame = 0u; baseFrame < numFrames;) {
-        const size_t remFrames = numFrames - baseFrame;
+    const bool streamTail =
+        keepTailInFlight && ((numFrames % maxSubBlock) == 0u) &&
+        (!hasInFlightSpan_ || spanMeta_[inFlightMetaIdx_ & 1u].chunk == maxSubBlock);
+    if (!streamTail && hasInFlightSpan_) {
+        drainInFlightSpan();
+    }
+    size_t curSpanSlot = streamTail ? streamSpanSlot_ : 0u;
+    if (!streamTail) {
+        hasInFlightSpan_ = false;
+    }
+    const size_t synthTotal =
+        streamTail ? (hasInFlightSpan_ ? numFrames : (numFrames + maxSubBlock)) : numFrames;
+    size_t outWritten = 0u;
+    for (size_t baseFrame = 0u; baseFrame < synthTotal;) {
+        const size_t remFrames = synthTotal - baseFrame;
         const size_t chunk = (remFrames < maxSubBlock) ? remFrames : maxSubBlock;
         const auto stride = static_cast<uint32_t>(chunk);
-        const bool isLastChunk = ((baseFrame + chunk) == numFrames);
+        const bool isLastChunk = ((baseFrame + chunk) == synthTotal);
         const size_t curBuf = curSpanSlot & 1u;
         ++curSpanSlot;
 
@@ -384,7 +391,6 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
                                    ? (basePanScale * (1.0f + spatialFocus))
                                    : (basePanScale + (1.0f - basePanScale) * spatialFocus);
         const bool exactMono = (panScale <= 0.0f);
-        const float pitchMode = pitchModeSmoother_.nextN(stride);
 
         std::array<float, kNumOscillators> oscFreqs, oscPulseWidths, oscDrifts, stutDepths;
         std::array<float, kNumOscillators> xmodDepths, foldDepths, crushDepths;
@@ -453,15 +459,13 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
                                         modAmp, modPan);
             }
 
-            const float pitchMul =
-                (p > 0.0f) ? (computeVoicePitchRatio(p, pitchMode) * kPitchMul) : kPitchMul;
-            oscFreqs[i] = (pitchMul != 1.0f)
-                              ? clampf(baseHz * pitchMul, 0.005f, kAudioFreqMaxHz * 4.0f)
+            oscFreqs[i] = (kPitchMul != 1.0f)
+                              ? clampf(baseHz * kPitchMul, 0.005f, kAudioFreqMaxHz * 4.0f)
                               : baseHz;
             oscPulseWidths[i] = modPw;
 
-            ModulatedFilterParams mod = computeVoicePressureMacro(
-                hpBase, hpResBase, lpBase, lpResBase, p, baseGate, pitchMode);
+            ModulatedFilterParams mod =
+                computeVoicePressureMacro(hpBase, hpResBase, lpBase, lpResBase, p, baseGate);
             if (anyFilterMacro) {
                 const FilterMacroContext fltMacros{
                     dubDrop,
@@ -558,7 +562,6 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
         const bool anyFold = max4(foldDepths) > 1.0e-4f;
         const bool anyCrush = max4(crushDepths) > 1.0e-4f;
         const bool anyRing = (ringModMix > 1.0e-4f);
-        const bool useFastOsc4x = !anyXmod && !anyFold && !anyCrush && !anyRing;
         const bool chunkExactMono = prevExactMono_ && exactMono;
         const float invChunk =
             (chunk == 32u)
@@ -570,26 +573,26 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
         std::array<uint8_t, kMaxFilterSpanFrames> spanRising{};
 
         // 1. Synthesize `curBuf` oscillators while Core 0 is still filtering `inFlightSpan_`!
-        if (useFastOsc4x) {
+        {
             std::array<uint8_t, kNumOscillators> risingCounts;
-            oscBank_.processSpan4x(curSpanSub.data(), spanRising.data(), risingCounts, chunk,
-                                   prevOscFreqHz_, oscFreqs, prevPulseWidth_, oscPulseWidths,
-                                   oscDrifts, coupling, effFreeze, hardSync, prevOscSamples_,
-                                   prevCapRamp_, isLastChunk ? &lastGateHigh : nullptr,
-                                   isLastChunk ? &lastDriftNorm : nullptr);
-            for (size_t v = 0u; v < kNumOscillators; ++v) {
-                crushStates_[v].divCounter =
-                    static_cast<uint8_t>((crushStates_[v].divCounter + risingCounts[v]) & 7u);
+            std::array<float, kNumOscillators> xmodOctSpan{};
+            uint8_t xmodMask = 0u;
+            uint8_t needCapMask = 0u;
+            if (anyXmod || anyFold) {
+                prepareCircuitPatchMasks(xmodDepths, foldDepths, anyXmod, anyFold, xmodOctSpan,
+                                         xmodMask, needCapMask);
             }
-        } else {
-            const PatchedSpanContext patchCtx{
-                chunk,   invChunk,  isLastChunk, anyXmod,  anyFold,    anyCrush,
-                anyRing, effFreeze, coupling,    hardSync, ringModMix,
-            };
-            renderPatchedOscSpan4x(patchCtx, oscBank_, curSpanSub.data(), spanRising.data(),
-                                   prevOscFreqHz_, oscFreqs, prevPulseWidth_, oscPulseWidths,
-                                   oscDrifts, xmodDepths, foldDepths, crushDepths, prevOscSamples_,
-                                   prevCapRamp_, crushStates_, lastGateHigh, lastDriftNorm);
+            oscBank_.processSpan4x(
+                curSpanSub.data(), spanRising.data(), risingCounts, chunk, prevOscFreqHz_, oscFreqs,
+                prevPulseWidth_, oscPulseWidths, oscDrifts, coupling, effFreeze, hardSync,
+                isLastChunk ? &lastGateHigh : nullptr, isLastChunk ? &lastDriftNorm : nullptr,
+                anyCrush ? spanSubRisingScratch_.data() : nullptr,
+                (xmodMask != 0u) ? &xmodOctSpan : nullptr, xmodMask,
+                (needCapMask != 0u) ? capRampScratch_.data() : nullptr, needCapMask);
+            applyCircuitPatchPreFilterSpan4x(
+                curSpanSub.data(), (needCapMask != 0u) ? capRampScratch_.data() : nullptr,
+                spanSubRisingScratch_.data(), risingCounts, chunk, anyXmod, anyFold, anyCrush,
+                anyRing, ringModMix, xmodDepths, foldDepths, crushDepths, crushStates_);
         }
         if (stoppedSilent) {
             spanRising.fill(0u);
@@ -603,13 +606,17 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
             finishInFlightFilterStage(spanMeta_[prevMetaIdx]);
         }
 
+        const uint8_t c1LoadTier =
+            computeCircuitCore1LoadTier(xmodDepths, foldDepths, crushDepths, anyRing, hardSync);
         bool curCoProcHandled = false;
         launchSpanFilters(curBuf, chunk, prevGainL_, gainL, prevGainR_, gainR, prevScopeScale_,
-                          voiceScopeScale, !useFastOsc4x || anyCrush, curCoProcHandled);
+                          voiceScopeScale, c1LoadTier, curCoProcHandled);
 
         if (hadPrevSpan) {
+            spanMeta_[prevMetaIdx].baseFrame = outWritten;
             mixAndFlushCompletedSpan(spanMeta_[prevMetaIdx], buses, outLeft, outRight,
                                      blockVoicePeak, blockPeakL, blockPeakR);
+            outWritten += spanMeta_[prevMetaIdx].chunk;
             spanMeta_[prevMetaIdx].valid = false;
         }
 
@@ -648,8 +655,11 @@ void DroneEngineCore::processBlock(EngineSharedBuses& buses, float* outLeft, flo
         prevExactMono_ = exactMono;
         baseFrame += chunk;
     }
-    if (hasInFlightSpan_) {
+    if (streamTail) {
+        streamSpanSlot_ = curSpanSlot;
+    } else if (hasInFlightSpan_) {
         InFlightFilterSpan& tailSpan = spanMeta_[inFlightMetaIdx_ & 1u];
+        tailSpan.baseFrame = outWritten;
         finishInFlightFilterStage(tailSpan);
         mixAndFlushCompletedSpan(tailSpan, buses, outLeft, outRight, blockVoicePeak, blockPeakL,
                                  blockPeakR);

@@ -3,11 +3,11 @@
 #include "core/DspMath.h"
 #include "core/HudEnvelope.h"
 #include "core/KeyboardModelSpec.h"
-#include "ui/FontSansAA.h"
 #include "ui/GraphStyle.h"
 #include "ui/HudKeybedInspector.h"
 #include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
+#include "ui/TypographyStyle.h"
 
 namespace ruido {
 
@@ -35,8 +35,8 @@ void compositeSceneKeybedAndBracket(const MonoStripCanvas& cv,
         cv.drawHorizontalFilament(xL, xR, kKeybedBracketY, brkLum, 0.58f, true);
         cv.drawVerticalSlit(xL, kKeybedBracketTickTopY, kKeybedBracketY, brkLum);
         cv.drawVerticalSlit(xR, kKeybedBracketTickTopY, kKeybedBracketY, brkLum);
-        cv.drawSansCentered(kFontSansSmall, static_cast<int>(cxF + 0.5f), kKeybedBracketLabelY,
-                            "SCENE", 222u, 0);
+        cv.drawSansCentered(kTypoLabelFont, static_cast<int>(cxF + 0.5f), kKeybedBracketLabelY,
+                            "SCENE", kTypoRestLum, 0);
     }
 }
 
@@ -126,7 +126,8 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
         const char* subtitle = deleteMode                         ? "CLEAR A SAVED SCENE SLOT"
                                : (pageMode == SavePageMode::Init) ? "START A SLOT FROM SCRATCH"
                                                                   : "SAVE CURRENT SOUND TO A SLOT";
-        cv.drawSansCentered(kFontSansSmall, 120, kHudTopSubtitleY, subtitle, kHudTopSubtitleLum, 0);
+        cv.drawSansCentered(kTypoSubtitleFont, 120, kTypoTopSubtitleY, subtitle, kTypoSubtitleLum,
+                            0);
     }
 
     // 2. Open, Container-Free 4-Slot Status Columns (`ACTIVE` / `SAVED` / `EMPTY`)
@@ -136,25 +137,11 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
             const bool occ = (occMask & (1u << s)) != 0u;
             const char numStr[2] = {static_cast<char>('1' + s), '\0'};
             const char* statusStr = !occ ? "EMPTY" : ((s == actSlot) ? "ACTIVE" : "SAVED");
-            uint8_t numGray = 72u;
-            uint8_t statusGray = 64u;
-            if (deleteMode) {
-                if (occ) {
-                    numGray = (s == actSlot) ? 255u : 224u;
-                    statusGray = (s == actSlot) ? 242u : 206u;
-                }
-            } else if (!occ) {
-                numGray = 148u;
-                statusGray = 132u;
-            } else if (s == actSlot) {
-                numGray = 255u;
-                statusGray = 242u;
-            } else {
-                numGray = 204u;
-                statusGray = 188u;
-            }
-            cv.drawSansCentered(kFontSansSmall, cx, 56, numStr, numGray, 0);
-            cv.drawSansCentered(kFontSansSmall, cx, 70, statusStr, statusGray, 0);
+            const uint8_t slotGray = !occ ? (deleteMode ? kTypoMutedFloorLum : kTypoFooterLum)
+                                     : (s == actSlot) ? kTypoActiveLum
+                                                      : kTypoRestLum;
+            cv.drawSansCentered(kTypoLabelFont, cx, 56, numStr, slotGray, 0);
+            cv.drawSansCentered(kTypoLabelFont, cx, 70, statusStr, slotGray, 0);
         }
     }
 
@@ -175,13 +162,11 @@ void HudSceneView::compositeSaveStrip(int y0, int y1, uint8_t* lumBuf, uint8_t a
                                                                : "TAP SCENE KEY TO SAVE";
         const char* line2 = (pageMode == SavePageMode::Init) ? "TAP SAVE TO EXIT, SELECT TO SWITCH"
                                                              : "TAP SAVE OR TURN SELECT TO SWITCH";
-        static_assert(measureSansText(kFontSansSmall, "TAP SAVE TO EXIT, SELECT TO SWITCH", 0) <=
+        static_assert(measureSansText(kTypoFooterFont, "TAP SAVE TO EXIT, SELECT TO SWITCH", 0) <=
                           224,
                       "SAVE footer must fit inside 240 px width");
-        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine1Y, line1, kKeybedFooterLine1Lum,
-                            0);
-        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine2Y, line2, kKeybedFooterLine2Lum,
-                            0);
+        cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine1Y, line1, kTypoSubtitleLum, 0);
+        cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine2Y, line2, kTypoFooterLum, 0);
     }
 }
 
@@ -207,9 +192,12 @@ void HudSceneView::compositePresetSceneStrip(int y0, int y1, uint8_t* lumBuf, ui
             const float g = clampf(sceneKeyGlow_[s], 0.0f, 1.0f);
             const float w01 = occ ? clampf((g - 0.40f) * (1.0f / 0.40f), 0.0f, 1.0f) : 0.0f;
             const char numStr[2] = {static_cast<char>('1' + s), '\0'};
-            const auto numGray = !occ ? static_cast<uint8_t>(68u)
-                                      : static_cast<uint8_t>(120.0f + 135.0f * w01 + 0.5f);
-            cv.drawSansCentered(kFontSansSmall, static_cast<int>(cx + 0.5f), 62, numStr, numGray,
+            const auto numGray =
+                !occ ? kTypoMutedFloorLum
+                     : static_cast<uint8_t>(
+                           static_cast<float>(kTypoFooterLum) +
+                           static_cast<float>(kTypoActiveLum - kTypoFooterLum) * w01 + 0.5f);
+            cv.drawSansCentered(kTypoLabelFont, static_cast<int>(cx + 0.5f), 62, numStr, numGray,
                                 0);
 
             const auto fillGray =
@@ -228,18 +216,16 @@ void HudSceneView::compositePresetSceneStrip(int y0, int y1, uint8_t* lumBuf, ui
 
     // 2. Calm 2-line SHIFT + hardware location guidance below
     if (y1 > 200 && y0 < 234 && frameHud.knobBank == KnobBankMode::None) {
-        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine1Y, "HOLD SHIFT FOR SCENE KEYS",
-                            kKeybedFooterLine1Lum, 0);
-        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine2Y, "SHIFT = LIT TOP-RIGHT KEY",
-                            kKeybedFooterLine2Lum, 0);
+        cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine1Y, "HOLD SHIFT FOR SCENE KEYS",
+                            kTypoSubtitleLum, 0);
+        cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine2Y, "SHIFT = LIT TOP-RIGHT KEY",
+                            kTypoFooterLum, 0);
     }
 }
 
 void HudSceneView::compositeAllStrips(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
                                       uint16_t* linScratch, float hudAlpha01, float vizGain01,
                                       const EngineControlState& control, const HudState& frameHud,
-                                      const LfoSignalArray& lfoOutput,
-                                      const std::array<float, kNumOscillators>& voicePeak,
                                       void (*coProcYield)() noexcept) const noexcept {
     float dummy01 = 0.0f;
     const uint8_t saveAlpha8 = resolveSubViewAlpha(savePhase_, hudAlpha01, dummy01);
@@ -265,7 +251,7 @@ void HudSceneView::compositeAllStrips(int y0, int y1, uint16_t stripHeight, uint
     if (autoPatchAlpha8 > 0u) {
         autoPatch_.compositeStrip(y0, y1, stripHeight, lumBuf, linScratch, autoPatchAlpha8,
                                   scaleAlpha8(autoPatchAlpha8, vizGain01), control, frameHud,
-                                  lfoOutput, voicePeak, coProcYield);
+                                  coProcYield);
     }
     if (keyLoopAlpha8 > 0u) {
         keyLoop_.compositeStrip(y0, y1, stripHeight, lumBuf, linScratch, keyLoopAlpha8,

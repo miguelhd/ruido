@@ -185,12 +185,13 @@ class MidiClockTracker {
 
     float internalBpm() const noexcept { return internalBpm_; }
 
-    // Rising-edge Tap Tempo on the 11th tall key in 3/3 RHYTHM LAB:
+    // Rising-edge Tap Tempo (`POLY` key or MIDI `TAP TEMPO` `Note 33` / `CC 102`):
     //  - Aligns Beat 1 (`++resetSeq_`) on the first tap of a new sequence (or anytime externally
     //    MIDI-synced so players can phase-align bars to incoming raw 0xF8 streams).
-    //  - Averages up to 3 consecutive quarter-note intervals (4 taps, resetting immediately on
-    //    >1.75x tempo jumps) with a 40 ms silicone contact-bounce guard.
-    //  - Returns `true` when `internalBpm_` was updated.
+    //  - Requires at least 4 taps (`kMinTapIntervals = 3` consecutive intervals) before committing
+    //    a new BPM, then refines across up to 8 taps (`kMaxTapIntervals = 7` intervals), with a
+    //    40 ms contact-bounce guard.
+    //  - Returns `true` when `internalBpm_` was updated (on tap 4+).
     bool onTapTempo(ClockSyncMode mode) noexcept {
         if (isExternalSynced(mode)) {
             ++resetSeq_;
@@ -208,7 +209,6 @@ class MidiClockTracker {
             tapCount_ = 0u;
             tapWrite_ = 0u;
             sinceLastTapSec_ = 0.0f;
-            ++resetSeq_;
             return false;
         }
 
@@ -220,7 +220,14 @@ class MidiClockTracker {
                 prevSum += tapIntervalsSec_[i];
             }
             const float prevAvg = prevSum / static_cast<float>(tapCount_);
-            if (dt > prevAvg * 1.75f || dt < prevAvg * 0.57f) {
+            if (dt > prevAvg * 1.75f) {
+                // Pause longer than 1.75 beats starts a fresh Tap 1 (do not average the pause gap)
+                tapCount_ = 0u;
+                tapWrite_ = 0u;
+                return false;
+            }
+            if (dt < prevAvg * 0.57f) {
+                // Immediate speed-up (>1.75x faster): keep `dt` as Interval 1 of the new tempo
                 tapCount_ = 0u;
                 tapWrite_ = 0u;
             }
@@ -229,6 +236,12 @@ class MidiClockTracker {
         tapWrite_ = static_cast<uint8_t>((tapWrite_ + 1u) % kMaxTapIntervals);
         if (tapCount_ < kMaxTapIntervals) {
             ++tapCount_;
+        }
+        if (tapCount_ < kMinTapIntervals) {
+            return false;
+        }
+        if (tapCount_ == kMinTapIntervals) {
+            ++resetSeq_;
         }
         float sumSec = 0.0f;
         for (uint8_t i = 0u; i < tapCount_; ++i) {
@@ -254,10 +267,11 @@ class MidiClockTracker {
     uint16_t clockTickSeq() const noexcept { return clockTickSeq_; }
 
   private:
-    static constexpr size_t kMaxIntervals = 24u; // 24 intervals = 1 full quarter-note beat
-    static constexpr size_t kMaxTapIntervals = 3u;
+    static constexpr size_t kMaxIntervals = 24u;   // 24 intervals = 1 full quarter-note beat
+    static constexpr size_t kMinTapIntervals = 3u; // 4 taps minimum before committing BPM
+    static constexpr size_t kMaxTapIntervals = 7u; // Up to 8 taps (2 bars) sliding average
     static constexpr float kMaxTickGapSec = 10.0f;
-    static constexpr float kMinTapIntervalSec = 0.040f; // 40 ms bounce guard (up to 1,500 BPM tap)
+    static constexpr float kMinTapIntervalSec = 0.110f; // 110 ms bounce guard (~545 BPM max tap)
     static constexpr float kMaxTapIntervalSec = 3.200f; // 3.2 s fresh-sequence timeout (~18.8 BPM)
 
     std::array<uint16_t, kMaxIntervals> tickDeltas100Us_{};

@@ -2,10 +2,9 @@
 
 #include "core/DspMath.h"
 #include "core/HudEnvelope.h"
-#include "ui/FontSansAA.h"
 #include "ui/GraphStyle.h"
-#include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
+#include "ui/TypographyStyle.h"
 
 #include <cstring>
 
@@ -36,8 +35,10 @@ inline float sampleLoopBin01(const std::array<float, kKeyLoopWaveBins>& bins01, 
     return bins01[static_cast<size_t>(idx)];
 }
 
-inline float evalMonotoneHeight01(const std::array<float, kKeyLoopWaveBins>& bins01, float xPx,
-                                  KeyLoopState st, float headX) noexcept {
+// Evaluates Fritsch-Carlson monotone cubic Hermite height [0..1] from pre-wrapped `nodeQ8[0..23]`
+// (`nodeQ8[idx + 2]` corresponds to bin `idx in [-2 .. +21]`, zero `% 20` divisions per column).
+inline float evalMonotoneHeight01(const std::array<uint8_t, 24>& nodeQ8, float xPx, KeyLoopState st,
+                                  float headX) noexcept {
     if (st == KeyLoopState::Recording && xPx > headX + 0.5f) {
         return 0.0f;
     }
@@ -45,19 +46,19 @@ inline float evalMonotoneHeight01(const std::array<float, kKeyLoopWaveBins>& bin
     const float u = normX * static_cast<float>(kKeyLoopWaveBins) - 0.5f;
     const float fl = (u >= 0.0f) ? static_cast<float>(static_cast<int>(u))
                                  : static_cast<float>(static_cast<int>(u) - 1);
-    const int i1 = static_cast<int>(fl);
-    const float t = clampf(u - fl, 0.0f, 1.0f);
-    const bool cyclic = (st != KeyLoopState::Recording);
-    const float recNorm = clampf(headX * (1.0f / kFullSpanW), 0.0f, 1.0f);
-    int maxRecIdx = static_cast<int>(recNorm * static_cast<float>(kKeyLoopWaveBins));
-    if (maxRecIdx >= static_cast<int>(kKeyLoopWaveBins)) {
-        maxRecIdx = static_cast<int>(kKeyLoopWaveBins) - 1;
+    int i1 = static_cast<int>(fl);
+    if (i1 < -1) {
+        i1 = -1;
+    } else if (i1 > 19) {
+        i1 = 19;
     }
-
-    const float p0 = sampleLoopBin01(bins01, i1 - 1, cyclic, maxRecIdx);
-    const float p1 = sampleLoopBin01(bins01, i1, cyclic, maxRecIdx);
-    const float p2 = sampleLoopBin01(bins01, i1 + 1, cyclic, maxRecIdx);
-    const float p3 = sampleLoopBin01(bins01, i1 + 2, cyclic, maxRecIdx);
+    const float t = clampf(u - fl, 0.0f, 1.0f);
+    const auto base = static_cast<size_t>(i1 + 1); // base = i1 + 1 in [0..20] -> accesses [0..23]
+    constexpr float kInv255 = 1.0f / 255.0f;
+    const float p0 = static_cast<float>(nodeQ8[base]) * kInv255;
+    const float p1 = static_cast<float>(nodeQ8[base + 1u]) * kInv255;
+    const float p2 = static_cast<float>(nodeQ8[base + 2u]) * kInv255;
+    const float p3 = static_cast<float>(nodeQ8[base + 3u]) * kInv255;
 
     const float d0 = p1 - p0;
     const float d1 = p2 - p1;
@@ -129,43 +130,13 @@ void drawFeatheredLoopHairline(const MonoStripCanvas& cv, float xCenter, float y
     }
 }
 
-void compositeQuantizeScaleGrid(const MonoStripCanvas& vizCv, const HudState& hud, float start01,
-                                float end01, float startX, float endX, bool hasLeftEdgeMarker,
+void compositeQuantizeScaleGrid(const MonoStripCanvas& vizCv, const HudState& hud, float startX,
+                                float endX, float stepPx, float drawBeats, bool hasLeftEdgeMarker,
                                 bool hasRightEdgeMarker, float modeScale) noexcept {
-    if (hud.keyLoopQuantPct == 0u || hud.keyLoopCycleMs == 0u) {
-        return;
-    }
-    const float strength01 = clampf(static_cast<float>(hud.keyLoopQuantPct) * 0.01f, 0.0f, 1.0f);
-    const float winSpanPx = endX - startX;
-    const float bpm = clampf(hud.effectiveClockBpm, 20.0f, 3000.0f);
-    float effWindowBeats = 0.0f;
-    if (hud.keyLoopClockSynced) {
-        effWindowBeats = (static_cast<float>(hud.keyLoopCycleMs) * 0.001f) * (bpm * (1.0f / 60.0f));
-    } else {
-        const float takeSec = static_cast<float>(hud.keyLoopTakeMs) * 0.001f;
-        const float rawTakeBeats = takeSec * (bpm * (1.0f / 60.0f));
-        const float wholeTakeBeats =
-            (rawTakeBeats >= 0.75f) ? static_cast<float>(static_cast<uint32_t>(rawTakeBeats + 0.5f))
-                                    : 1.0f;
-        const float speedMul =
-            fastExp2((static_cast<float>(hud.keyLoopSpeedU8) - 120.0f) * (1.0f / 60.0f));
-        const float span01 = (end01 > start01 + 1.0e-4f) ? (end01 - start01) : 1.0e-4f;
-        effWindowBeats = (wholeTakeBeats * span01) / speedMul;
-    }
-    if (effWindowBeats <= 0.02f || winSpanPx <= 4.0f) {
-        return;
-    }
-
-    float drawBeats = 0.25f; // 1/16-note base grid
-    float stepPx = winSpanPx * (drawBeats / effWindowBeats);
-    while (stepPx < 5.5f && drawBeats < 4.0f) {
-        drawBeats *= 2.0f;
-        stepPx *= 2.0f;
-    }
     if (stepPx < 3.5f) {
         return;
     }
-
+    const float strength01 = clampf(static_cast<float>(hud.keyLoopQuantPct) * 0.01f, 0.0f, 1.0f);
     const bool quantFocused =
         (hud.keyLoopState == KeyLoopState::Playing || hud.keyLoopState == KeyLoopState::Paused) &&
         isHudColumnFocused(hud, 2u);
@@ -227,7 +198,9 @@ void compositeQuantizeScaleGrid(const MonoStripCanvas& vizCv, const HudState& hu
 
 void compositeCanonicalLoopGraph(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
                                  uint16_t* linScratch, const MonoStripCanvas& vizCv, bool masterRun,
-                                 const HudState& hud, void (*coProcYield)() noexcept) noexcept {
+                                 const HudState& hud, const std::array<uint8_t, 24>& nodeQ8,
+                                 bool anyNonZero, uint8_t minCurveY, float gridStepPx,
+                                 float gridDrawBeats, void (*coProcYield)() noexcept) noexcept {
     if (y1 <= kGraphStripMinY1 || y0 >= kGraphStripMaxY0) {
         return;
     }
@@ -292,35 +265,25 @@ void compositeCanonicalLoopGraph(int y0, int y1, uint16_t stripHeight, uint8_t* 
                                      kGraphRefLineHalfSigma, false);
         vizCv.drawHorizontalFilament(startX, endX, kRefHorizonY, kGraphRefLinePeakLum * modeScale,
                                      kGraphRefLineHalfSigma, false);
-        compositeQuantizeScaleGrid(vizCv, hud, start01, end01, startX, endX, showLeftMarker,
-                                   showRightMarker, modeScale);
-    }
-
-    std::array<float, kKeyLoopWaveBins> bins01{};
-    bool anyNonZero = false;
-    for (size_t b = 0u; b < kKeyLoopWaveBins; ++b) {
-        const uint8_t nib = unpackKeyLoopWaveNibble(hud.keyLoopWavePacked, b);
-        if (nib > 0u) {
-            bins01[b] = 0.08f + 0.92f * (static_cast<float>(nib) * (1.0f / 15.0f));
-            anyNonZero = true;
-        }
+        compositeQuantizeScaleGrid(vizCv, hud, startX, endX, gridStepPx, gridDrawBeats,
+                                   showLeftMarker, showRightMarker, modeScale);
     }
 
     const float phase01 = static_cast<float>(hud.keyLoopPhaseQ8) * (1.0f / 255.0f);
     const float headX = phase01 * kFullSpanW;
 
-    if (anyNonZero) {
+    if (anyNonZero && y1 > static_cast<int>(minCurveY) - 4) {
         if (linScratch != nullptr) {
             std::memset(linScratch, 0,
                         static_cast<size_t>(stripHeight) * kDisplayWidth * sizeof(uint16_t));
         }
 
-        float prevY = kGraphBaselineY - evalMonotoneHeight01(bins01, -0.5f, st, headX) * kCurveMaxH;
+        float prevY = kGraphBaselineY - evalMonotoneHeight01(nodeQ8, -0.5f, st, headX) * kCurveMaxH;
         for (size_t colX = 0u; colX < kDisplayWidth; ++colX) {
             yieldCoProcEvery(coProcYield, colX, 63u);
             const float cx = static_cast<float>(colX);
             const float nextY =
-                kGraphBaselineY - evalMonotoneHeight01(bins01, cx + 0.5f, st, headX) * kCurveMaxH;
+                kGraphBaselineY - evalMonotoneHeight01(nodeQ8, cx + 0.5f, st, headX) * kCurveMaxH;
             if (st == KeyLoopState::Recording && cx > headX + 0.5f) {
                 prevY = nextY;
                 continue;
@@ -335,20 +298,22 @@ void compositeCanonicalLoopGraph(int y0, int y1, uint16_t stripHeight, uint8_t* 
                 if (hiX > loX) {
                     drawPrevY =
                         kGraphBaselineY -
-                        evalMonotoneHeight01(bins01, clampf(cx - 0.5f, loX, hiX), st, headX) *
+                        evalMonotoneHeight01(nodeQ8, clampf(cx - 0.5f, loX, hiX), st, headX) *
                             kCurveMaxH;
                     drawNextY =
                         kGraphBaselineY -
-                        evalMonotoneHeight01(bins01, clampf(cx + 0.5f, loX, hiX), st, headX) *
+                        evalMonotoneHeight01(nodeQ8, clampf(cx + 0.5f, loX, hiX), st, headX) *
                             kCurveMaxH;
                 }
             }
             if (insideWindow) {
-                shadeUnipolarGraphColumn(colX, drawPrevY, drawNextY, kRefHorizonY, 84.0f,
-                                         vizAlpha01 * modeScale, y0, y1, lumBuf);
+                shadeUnipolarGraphColumn(colX, drawPrevY, drawNextY, kRefHorizonY,
+                                         kGraphFillFocusScale * vizAlpha01 * modeScale, y0, y1,
+                                         lumBuf);
             }
             if (linScratch != nullptr) {
-                const float spineW = (insideWindow ? 1.04f : 0.20f) * modeScale * vizAlpha01;
+                const float spineW =
+                    (insideWindow ? kGraphVoiceSpineFocusWeight : 0.20f) * modeScale * vizAlpha01;
                 splatUnipolarGraphSegment(colX, drawPrevY, drawNextY, spineW, y0, y1, linScratch);
             }
             prevY = nextY;
@@ -382,7 +347,7 @@ void compositeCanonicalLoopGraph(int y0, int y1, uint16_t stripHeight, uint8_t* 
             }
         }
         const float headY =
-            kGraphBaselineY - evalMonotoneHeight01(bins01, sampleHeadX, st, headX) * kCurveMaxH;
+            kGraphBaselineY - evalMonotoneHeight01(nodeQ8, sampleHeadX, st, headX) * kCurveMaxH;
         const float beadInt = (st == KeyLoopState::Paused) ? 0.58f : 1.0f;
         const float beadRad = (st == KeyLoopState::Paused) ? 1.85f : 2.35f;
         vizCv.drawOpticalBead(headX, headY, beadInt, beadRad);
@@ -403,8 +368,78 @@ bool HudKeyLoopView::isActive(const HudState& hud) noexcept {
     return hud.recPageOpen || (hud.mode == HudMode::KeyLoop && hud.opacity >= 0.99f);
 }
 
-void HudKeyLoopView::update(float dtClamped, const HudState& effectiveHud) noexcept {
-    phase_ = stepHudFadeLinear(phase_, isActive(effectiveHud), dtClamped);
+void HudKeyLoopView::update(float dtClamped, const HudState& hud) noexcept {
+    phase_ = stepHudFadeLinear(phase_, isActive(hud), dtClamped);
+    if (phase_ <= 0.002f) {
+        return;
+    }
+
+    std::array<float, kKeyLoopWaveBins> bins01{};
+    anyNonZero_ = false;
+    float maxBin01 = 0.0f;
+    for (size_t b = 0u; b < kKeyLoopWaveBins; ++b) {
+        const uint8_t nib = unpackKeyLoopWaveNibble(hud.keyLoopWavePacked, b);
+        if (nib > 0u) {
+            bins01[b] = 0.08f + 0.92f * (static_cast<float>(nib) * (1.0f / 15.0f));
+            if (bins01[b] > maxBin01) {
+                maxBin01 = bins01[b];
+            }
+            anyNonZero_ = true;
+        }
+    }
+
+    const KeyLoopState st = hud.keyLoopState;
+    const bool cyclic = (st != KeyLoopState::Recording);
+    const float recNorm = static_cast<float>(hud.keyLoopPhaseQ8) * (1.0f / 255.0f);
+    int maxRecIdx = static_cast<int>(recNorm * static_cast<float>(kKeyLoopWaveBins));
+    if (maxRecIdx >= static_cast<int>(kKeyLoopWaveBins)) {
+        maxRecIdx = static_cast<int>(kKeyLoopWaveBins) - 1;
+    }
+    for (int idx = -2; idx <= 21; ++idx) {
+        const float v = sampleLoopBin01(bins01, idx, cyclic, maxRecIdx);
+        nodeQ8_[static_cast<size_t>(idx + 2)] =
+            static_cast<uint8_t>(clampf(v * 255.0f + 0.5f, 0.0f, 255.0f));
+    }
+    const int minY =
+        static_cast<int>(kGraphBaselineY - clampf(maxBin01 * 1.15f, 0.0f, 1.0f) * kCurveMaxH);
+    minCurveY_ = static_cast<uint8_t>((minY < 26) ? 26 : ((minY > 183) ? 183 : minY));
+
+    gridStepPx_ = 0.0f;
+    gridDrawBeats_ = 0.25f;
+    if (isKeyLoopLoaded(st) && hud.keyLoopQuantPct > 0u && hud.keyLoopCycleMs > 0u) {
+        const float start01 = clampf(keyLoopStartNorm01(hud), 0.0f, 1.0f);
+        const float end01 = clampf(keyLoopEndNorm01(hud), start01, 1.0f);
+        const float winSpanPx = (end01 - start01) * kFullSpanW;
+        const float bpm = clampf(hud.effectiveClockBpm, 20.0f, 3000.0f);
+        float effWindowBeats = 0.0f;
+        if (hud.keyLoopClockSynced) {
+            effWindowBeats =
+                (static_cast<float>(hud.keyLoopCycleMs) * 0.001f) * (bpm * (1.0f / 60.0f));
+        } else {
+            const float takeSec = static_cast<float>(hud.keyLoopTakeMs) * 0.001f;
+            const float rawTakeBeats = takeSec * (bpm * (1.0f / 60.0f));
+            const float wholeTakeBeats =
+                (rawTakeBeats >= 0.75f)
+                    ? static_cast<float>(static_cast<uint32_t>(rawTakeBeats + 0.5f))
+                    : 1.0f;
+            const float speedMul =
+                fastExp2((static_cast<float>(hud.keyLoopSpeedU8) - 120.0f) * (1.0f / 60.0f));
+            const float span01 = (end01 > start01 + 1.0e-4f) ? (end01 - start01) : 1.0e-4f;
+            effWindowBeats = (wholeTakeBeats * span01) / speedMul;
+        }
+        if (effWindowBeats > 0.02f && winSpanPx > 4.0f) {
+            float drawBeats = 0.25f;
+            float stepPx = winSpanPx * (drawBeats / effWindowBeats);
+            while (stepPx < 5.5f && drawBeats < 4.0f) {
+                drawBeats *= 2.0f;
+                stepPx *= 2.0f;
+            }
+            if (stepPx >= 3.5f) {
+                gridStepPx_ = stepPx;
+                gridDrawBeats_ = drawBeats;
+            }
+        }
+    }
 }
 
 void HudKeyLoopView::compositeStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
@@ -432,46 +467,47 @@ void HudKeyLoopView::compositeStrip(int y0, int y1, uint16_t stripHeight, uint8_
         const char* topPrimary = (st == KeyLoopState::Paused)
                                      ? "SHIFT + REC TO PLAY, HOLD TO ERASE"
                                      : "TAP REC TO REDO, SHIFT + REC TO PAUSE";
-        uiCv.drawSansCentered(kFontSansSmall, 120, 33, topPrimary, kHudTopSubtitleLum, 0);
-        uiCv.drawSansCentered(kFontSansSmall, 120, 48, "TURN SELECT FOR DIRECTION",
-                              kKeybedFooterLine2Lum, 0);
+        uiCv.drawSansCentered(kTypoSubtitleFont, 120, 33, topPrimary, kTypoSubtitleLum, 0);
+        uiCv.drawSansCentered(kTypoFooterFont, 120, 48, "TURN SELECT FOR DIRECTION", kTypoFooterLum,
+                              0);
     } else if (st == KeyLoopState::Overdub && y1 > 32 && y0 < 48) {
-        uiCv.drawSansCentered(kFontSansSmall, 120, kHudTopSubtitleY, "PRESS KEYS TO UPDATE LOOP",
-                              kHudTopSubtitleLum, 0);
+        uiCv.drawSansCentered(kTypoSubtitleFont, 120, kTypoTopSubtitleY,
+                              "PRESS KEYS TO UPDATE LOOP", kTypoSubtitleLum, 0);
     } else if (st == KeyLoopState::Empty && y1 > 96 && y0 < 134) {
         if (control.global.masterRun) {
-            uiCv.drawSansCentered(kFontSansSmall, 120, 104, "PRESS ANY PRESSURE KEY TO",
-                                  kHudTopSubtitleLum, 0);
-            uiCv.drawSansCentered(kFontSansSmall, 120, 119, "START CAPTURING KEY LOOP",
-                                  kHudTopSubtitleLum, 0);
+            uiCv.drawSansCentered(kTypoSubtitleFont, 120, 104, "PRESS ANY PRESSURE KEY TO",
+                                  kTypoSubtitleLum, 0);
+            uiCv.drawSansCentered(kTypoSubtitleFont, 120, 119, "START CAPTURING KEY LOOP",
+                                  kTypoSubtitleLum, 0);
         } else {
-            uiCv.drawSansCentered(kFontSansMedium, 120, 99, "AUDIO IS STOPPED", 172u, 0);
-            uiCv.drawSansCentered(kFontSansSmall, 120, 119, "PRESS PLAY TO START AUDIO", 108u, 0);
+            uiCv.drawSansCentered(kTypoSectionHeadingFont, 120, 99, "AUDIO IS STOPPED",
+                                  kTypoSectionHeadingLum, 0);
+            uiCv.drawSansCentered(kTypoSubtitleFont, 120, 119, "PRESS PLAY TO START AUDIO",
+                                  kTypoSubtitleLum, 0);
         }
     }
 
     // 2. Canonical `GraphStyle.h` Viewport (`y = 26..183`)
     if (effVizAlpha8 >= 2u) {
         compositeCanonicalLoopGraph(y0, y1, stripHeight, lumBuf, linScratch, vizCv,
-                                    control.global.masterRun, frameHud, coProcYield);
+                                    control.global.masterRun, frameHud, nodeQ8_, anyNonZero_,
+                                    minCurveY_, gridStepPx_, gridDrawBeats_, coProcYield);
     }
 
     // 3. Bottom guidance in `Empty` (1-line exit), `Recording` & `Overdub` (2-line); in `Playing`
     //    and `Paused`, `HudChrome` renders the canonical `START · SPEED · QUANTIZE · END` strip.
     if (st == KeyLoopState::Empty && y1 > 202 && y0 < 224 &&
         frameHud.knobBank == KnobBankMode::None) {
-        uiCv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterSingleY, "TAP REC TO EXIT",
-                              kKeybedFooterLine2Lum, 0);
+        uiCv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterSingleY, "TAP REC TO EXIT",
+                              kTypoFooterLum, 0);
     } else if ((st == KeyLoopState::Recording || st == KeyLoopState::Overdub) && y1 > 200 &&
                y0 < 234 && frameHud.knobBank == KnobBankMode::None) {
         const char* line1 =
             (st == KeyLoopState::Recording) ? "TAP REC TO PLAY LOOP" : "TAP REC TO EDIT LOOP";
         const char* line2 = (st == KeyLoopState::Overdub) ? "SHIFT + REC TO PAUSE, HOLD TO ERASE"
                                                           : "HOLD SHIFT + REC TO ERASE";
-        uiCv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine1Y, line1,
-                              kKeybedFooterLine1Lum, 0);
-        uiCv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine2Y, line2,
-                              kKeybedFooterLine2Lum, 0);
+        uiCv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine1Y, line1, kTypoSubtitleLum, 0);
+        uiCv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine2Y, line2, kTypoFooterLum, 0);
     }
 }
 

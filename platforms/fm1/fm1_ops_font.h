@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/FontSansAA.h"
+#include "ui/TypographyStyle.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -18,8 +19,8 @@ inline constexpr int kOpsBarW = 220;
 inline constexpr int kOpsGliderW = 36;
 inline constexpr int kOpsGliderMaxOffset = kOpsBarW - kOpsGliderW; // 184
 
-inline constexpr uint8_t kOpsLumWhite = 255u;
-inline constexpr uint8_t kOpsLumGray = 174u;
+inline constexpr uint8_t kOpsLumWhite = kTypoActiveLum;
+inline constexpr uint8_t kOpsLumGray = kTypoRestLum;
 inline constexpr uint8_t kOpsLumTrack = 48u;
 
 constexpr size_t opsStrLen(const char* s) noexcept {

@@ -33,43 +33,53 @@ struct FilterMacroContext {
             km.rhythmPluck, pluckEnv,         km.masterHpfSweep,
         };
     }
+
+    static constexpr FilterMacroContext fromControl(const EngineControlState& st,
+                                                    float pluckEnv = 0.0f) noexcept {
+        const float lpfDrop = (st.keyMod.dubLpfDrop > st.midi.ccLowPassDrop)
+                                  ? st.keyMod.dubLpfDrop
+                                  : st.midi.ccLowPassDrop;
+        const float scream = (st.keyMod.filterScream > st.midi.ccFilterScream)
+                                 ? st.keyMod.filterScream
+                                 : st.midi.ccFilterScream;
+        const float hpfSweep = (st.keyMod.masterHpfSweep > st.midi.ccHighPassSweep)
+                                   ? st.keyMod.masterHpfSweep
+                                   : st.midi.ccHighPassSweep;
+        return {
+            lpfDrop, st.keyMod.overloadSurge, scream, st.keyMod.rhythmPluck, pluckEnv, hpfSweep,
+        };
+    }
 };
 
 // White Keys 1-4 (Live Mixer FILTER 1-4) continuous pressure macro:
-//  - Filter/LPG mode (pitchMode = 0): active voices sweep MS-20 vocal formant + Korg35 resonance;
-//    muted voices swell through a warm 85 Hz -> base LPF vactrol low-pass gate.
-//  - Pitch Bend mode (pitchMode = 1): filter stays at base settings while muted voices swell gate.
-RUIDO_ALWAYS_INLINE ModulatedFilterParams
-computeVoicePressureMacro(float hpBase, float hpResBase, float lpBase, float lpResBase,
-                          float pressure, float activeGate, float pitchMode = 0.0f) noexcept {
+// active voices sweep MS-20 vocal formant + Korg35 resonance; muted voices swell through a warm
+// 85 Hz -> base LPF vactrol low-pass gate.
+RUIDO_ALWAYS_INLINE ModulatedFilterParams computeVoicePressureMacro(float hpBase, float hpResBase,
+                                                                    float lpBase, float lpResBase,
+                                                                    float pressure,
+                                                                    float activeGate) noexcept {
     const float p = clampf(pressure, 0.0f, 1.0f);
     const float g = clampf(activeGate, 0.0f, 1.0f);
     if (p <= 0.0f) {
         return {hpBase, hpResBase, lpBase, lpResBase, g};
     }
 
-    const float pm = clampf(pitchMode, 0.0f, 1.0f);
-    const float fp = p * (1.0f - pm);
-
     const float lpgGate = p * (0.65f + 0.35f * p);
     const float effGate = clampf(g + (1.0f - g) * lpgGate, 0.0f, 1.0f);
-    if (fp <= 0.0f) {
-        return {hpBase, hpResBase, lpBase, lpResBase, effGate};
-    }
 
     // 1. Active Voice: Full-Throw [0..1] MS-20 Vocal Formant + Korg35 HP/LP Resonance
     const float lpOpenness = smoothstep01((fastLog2(lpBase) - 11.287712f) * (1.0f / 3.5f));
-    const float lpOctDelta = (4.8f * (1.0f - lpOpenness) - 3.80f * lpOpenness) * fp;
+    const float lpOctDelta = (4.8f * (1.0f - lpOpenness) - 3.80f * lpOpenness) * p;
     const float lpAccent =
         clampf(lpBase * fastExp2(lpOctDelta), kFilterCutoffMinHz, kFilterCutoffMaxHz);
 
     const float hpFloorHz =
-        (hpBase < 22.0f) ? (hpBase + (22.0f - hpBase) * smoothstep01(fp * 4.5f)) : hpBase;
-    const float hpOctDelta = 4.65f * lpOpenness * fp;
+        (hpBase < 22.0f) ? (hpBase + (22.0f - hpBase) * smoothstep01(p * 4.5f)) : hpBase;
+    const float hpOctDelta = 4.65f * lpOpenness * p;
     const float hpAccent =
         clampf(hpFloorHz * fastExp2(hpOctDelta), kFilterCutoffMinHz, kFilterCutoffMaxHz);
 
-    const float resCurve = fp * (0.65f + 0.35f * fp);
+    const float resCurve = p * (0.65f + 0.35f * p);
     const float hpResAccent = clampf(hpResBase + 0.80f * resCurve, 0.0f, 1.0f);
     const float lpResAccent = clampf(lpResBase + 0.85f * resCurve, 0.0f, 1.0f);
 
@@ -77,10 +87,10 @@ computeVoicePressureMacro(float hpBase, float hpResBase, float lpBase, float lpR
     const float lpgCeil = (lpBase > 85.0f) ? lpBase : 85.0f;
     const float lpgSpanOct = fastLog2(lpgCeil * (1.0f / 85.0f));
     const float lpLpg =
-        clampf(85.0f * fastExp2(lpgSpanOct * fp * (0.48f + 0.52f * fp)), 85.0f, kFilterCutoffMaxHz);
+        clampf(85.0f * fastExp2(lpgSpanOct * p * (0.48f + 0.52f * p)), 85.0f, kFilterCutoffMaxHz);
     const float hpLpg = hpBase;
     const float hpResLpg = hpResBase;
-    const float lpResLpg = clampf(lpResBase + 0.55f * fp * fp, 0.0f, 1.0f);
+    const float lpResLpg = clampf(lpResBase + 0.55f * p * p, 0.0f, 1.0f);
 
     return {
         hpLpg + g * (hpAccent - hpLpg),
@@ -89,6 +99,23 @@ computeVoicePressureMacro(float hpBase, float hpResBase, float lpBase, float lpR
         lpResLpg + g * (lpResAccent - lpResLpg),
         effGate,
     };
+}
+
+// Master HPF bass-cut floor (`OP5` & `CC 73`): feathers smoothly from `2.0 Hz` (`0%`) into
+// `20.0f * 2^(7.32 * s)` across the bottom `6%` (`CC 0..7`) so count `1` never leaps `2 -> 20.8
+// Hz`, while remaining 1-to-1 up to `3.2 kHz` (`100%`).
+RUIDO_ALWAYS_INLINE float evalMasterHpfFloorHz(float sweep01) noexcept {
+    const float s = clampf(sweep01, 0.0f, 1.0f);
+    if (s <= 1.0e-4f) {
+        return kFilterCutoffMinHz;
+    }
+    constexpr float kFeatherEnd = 0.06f;
+    if (s < kFeatherEnd) {
+        constexpr float kFeatherSpanOct = cxLog2Pos(10.0f) + 7.32f * kFeatherEnd;
+        return clampf(kFilterCutoffMinHz * fastExp2((s * (1.0f / kFeatherEnd)) * kFeatherSpanOct),
+                      kFilterCutoffMinHz, kFilterCutoffMaxHz);
+    }
+    return clampf(20.0f * fastExp2(7.32f * s), kFilterCutoffMinHz, kFilterCutoffMaxHz);
 }
 
 // Overlays momentary keybed filter macros (OVERLOAD surge, DUB LPF drop, GLO SCREAM, LPG PLUCK).
@@ -116,9 +143,9 @@ applyFilterPerformanceMacros(ModulatedFilterParams mod, const FilterMacroContext
     }
     const float hpfSweep = clampf(macros.masterHpfSweep, 0.0f, 1.0f);
     if (hpfSweep > 1.0e-4f) {
-        const float hpFloorHz = 20.0f * fastExp2(7.32f * hpfSweep); // 20 Hz -> 3.2 kHz bass cut
+        const float hpFloorHz = evalMasterHpfFloorHz(hpfSweep);
         if (hpFloorHz > mod.hpCutoffHz) {
-            mod.hpCutoffHz = clampf(hpFloorHz, kFilterCutoffMinHz, kFilterCutoffMaxHz);
+            mod.hpCutoffHz = hpFloorHz;
         }
         const float hpResBump = 0.74f * hpfSweep * (0.55f + 0.45f * hpfSweep);
         mod.hpResonance = clampf(mod.hpResonance + hpResBump, 0.0f, 0.90f);
@@ -165,8 +192,8 @@ applyFilterPerformanceMacros(ModulatedFilterParams mod, const FilterMacroContext
 }
 
 RUIDO_ALWAYS_INLINE ModulatedFilterParams
-computeLiveVoiceFilter(const VoiceParams& vp, float pressure, float pitchMode, float lfoARaw,
-                       float lfoBRaw = 0.0f, const FilterMacroContext& macros = {}) noexcept {
+computeLiveVoiceFilter(const VoiceParams& vp, float pressure, float lfoARaw, float lfoBRaw = 0.0f,
+                       const FilterMacroContext& macros = {}) noexcept {
     const float dA = computeLiveLfoADepth(vp, lfoBRaw);
     float hpBase = (vp.lfoTarget == LfoTarget::HpCutoff)
                        ? applyLfoCutoffHz(vp.hpCutoffHz, dA, lfoARaw)
@@ -192,10 +219,10 @@ computeLiveVoiceFilter(const VoiceParams& vp, float pressure, float pitchMode, f
     if (vp.lfoBTarget == LfoTarget::LpResonance) {
         lpResBase = applyLfoResonance(lpResBase, vp.lfoBDepth, lfoBRaw);
     }
-    return applyFilterPerformanceMacros(
-        computeVoicePressureMacro(hpBase, hpResBase, lpBase, lpResBase, pressure,
-                                  vp.muted ? 0.0f : 1.0f, pitchMode),
-        macros);
+    return applyFilterPerformanceMacros(computeVoicePressureMacro(hpBase, hpResBase, lpBase,
+                                                                  lpResBase, pressure,
+                                                                  vp.muted ? 0.0f : 1.0f),
+                                        macros);
 }
 
 inline constexpr bool isFilterLfoTarget(LfoTarget t) noexcept {
@@ -203,7 +230,7 @@ inline constexpr bool isFilterLfoTarget(LfoTarget t) noexcept {
            t == LfoTarget::HpResonance;
 }
 
-inline bool isVoiceFilterActive(const VoiceParams& vp, float pressure, float pitchMode) noexcept {
+inline bool isVoiceFilterActive(const VoiceParams& vp, float pressure) noexcept {
     if (vp.hpCutoffHz > 2.05f || vp.lpCutoffHz < 27900.0f || vp.hpResonance > 0.002f ||
         vp.lpResonance > 0.002f) {
         return true;
@@ -212,8 +239,7 @@ inline bool isVoiceFilterActive(const VoiceParams& vp, float pressure, float pit
         (vp.lfoBDepth > 0.002f && isFilterLfoTarget(vp.lfoBTarget))) {
         return true;
     }
-    const float fp = clampf(pressure, 0.0f, 1.0f) * (1.0f - clampf(pitchMode, 0.0f, 1.0f));
-    return fp > 0.002f;
+    return clampf(pressure, 0.0f, 1.0f) > 0.002f;
 }
 
 } // namespace ruido

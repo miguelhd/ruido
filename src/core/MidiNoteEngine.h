@@ -15,9 +15,6 @@ namespace ruido {
 // without mutating stored `VoiceParams::frequencyHz` or dirtying `Scenes 1-4`.
 class MidiNoteEngine {
   public:
-    static constexpr float kDefaultLpgDecaySec = 0.12f;
-    static constexpr float kMinLpgDecaySec = 0.015f;
-    static constexpr float kMaxLpgDecaySec = 1.50f;
     static constexpr uint8_t kDefaultDecayCc72 = 57u; // ~120 ms organic vactrol tail
     static constexpr float kPitchBendRangeSemitones = 2.0f;
 
@@ -43,6 +40,16 @@ class MidiNoteEngine {
 
     // Clear transient MIDI note/gate/CC session when external MIDI cable goes silent.
     void clearSession() noexcept;
+
+    // Reset non-destructive CC / Mod / Bend / Sustain performance overlays (CC 121 / CH 16 Note
+    // 35).
+    bool resetPerformanceControllers() noexcept;
+
+    uint8_t baseDecayCc72() const noexcept { return baseDecayCc72_; }
+    uint8_t ccFilterScream7() const noexcept { return ccFilterScream7_; }
+    uint8_t ccHighPassSweep7() const noexcept { return ccHighPassSweep7_; }
+    uint8_t ccLowPassDrop7() const noexcept { return ccLowPassDrop7_; }
+    const std::array<uint8_t, kNumOscillators>& voiceMod7() const noexcept { return voiceMod7_; }
 
     bool isActive() const noexcept { return mode_ != MidiNoteMode::ClockOnly; }
     bool isGatedMode() const noexcept {
@@ -124,8 +131,8 @@ class MidiNoteEngine {
     int8_t chordRootNote_ = 60;
     uint8_t chordHasNote_ = 0u;
     uint8_t noteSessionActive_ = 0u;
-    uint8_t ccRailCoupling7_ = 0u;
     uint8_t ccFilterScream7_ = 0u;
+    uint8_t ccHighPassSweep7_ = 0u;
     uint8_t ccLowPassDrop7_ = 0u;
 };
 

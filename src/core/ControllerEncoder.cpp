@@ -7,6 +7,46 @@ namespace ruido {
 
 void RuidoController::handleConfigEncoder(EncoderId encoder, int32_t ticks,
                                           KnobRate rate) noexcept {
+    if (hud_.configSubView == ConfigSubView::Midi) {
+        if (encoder == EncoderId::Select) {
+            const int32_t maxItem = static_cast<int32_t>(kNumMidiConfigItems) - 1;
+            const int32_t nextRow = stepClampedDetent(static_cast<int32_t>(hud_.midiConfigCursor),
+                                                      maxItem, ticks, rate, selectTickAccum_);
+            hud_.midiConfigCursor = static_cast<uint8_t>(nextRow);
+            configTickAccum_ = 0;
+            hud_.knobBank = KnobBankMode::None;
+            latchSwitchHud(HudMode::GlobalConfig, ButtonId::GloRight);
+            return;
+        }
+        const auto midiItem = static_cast<MidiConfigItemId>(
+            (hud_.midiConfigCursor < kNumMidiConfigItems) ? hud_.midiConfigCursor : 0u);
+        const int32_t curVal = midiConfigGetIndex(midiItem, hud_.config);
+        const int32_t maxVal = midiConfigMaxIndex(midiItem);
+        const int32_t nextVal = stepClampedDetent(curVal, maxVal, ticks, rate, configTickAccum_);
+        if (midiConfigSetIndex(midiItem, nextVal, hud_.config)) {
+            settingsDirty_ = true;
+            if (midiItem == MidiConfigItemId::MacroChannel) {
+                releaseAllMidiConsoleSwitches();
+                midiKeybed_.releaseAllHeld(keyboard_);
+            } else if (midiItem == MidiConfigItemId::MidiCcMode &&
+                       hud_.config.midiCcMode == MidiCcMode::Pickup) {
+                uncatchPatchMidiCcs();
+                uncatchOverlayMidiCcs();
+                uncatchKeybedMacroCcs();
+            }
+            keyboard_.syncConfig(hud_.config);
+            midiNotes_.syncConfig(hud_.config);
+            snapshots_.cancelMomentaryIfActive(state_);
+            snapshots_.syncHud(hud_);
+            (void)syncClockState();
+            evaluateCombinedKeybed();
+            publishState();
+        }
+        hud_.knobBank = KnobBankMode::None;
+        latchSwitchHud(HudMode::GlobalConfig, ButtonId::GloRight);
+        return;
+    }
+
     if (hud_.configSubView != ConfigSubView::List) {
         if (isResetConfirmSubView(hud_.configSubView)) {
             if (encoder == EncoderId::Select) {
@@ -105,7 +145,8 @@ void RuidoController::handleConfigEncoder(EncoderId encoder, int32_t ticks,
             configTickAccum_ = 0;
             selectTickAccum_ = 0;
             hud_.configResetTicks = 0u;
-            hud_.configSubView = (item == ConfigItemId::FactoryReset)
+            hud_.configSubView = (item == ConfigItemId::Midi) ? ConfigSubView::Midi
+                                 : (item == ConfigItemId::FactoryReset)
                                      ? ConfigSubView::FactoryResetConfirm
                                      : ConfigSubView::Credits;
         } else {
@@ -126,7 +167,7 @@ void RuidoController::handleConfigEncoder(EncoderId encoder, int32_t ticks,
         snapshots_.cancelMomentaryIfActive(state_);
         snapshots_.syncHud(hud_);
         (void)syncClockState();
-        keyboard_.evaluate(state_, hud_);
+        evaluateCombinedKeybed();
         publishState();
     }
     hud_.knobBank = KnobBankMode::None;
@@ -137,11 +178,18 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
     if (ticks == 0) {
         return;
     }
+    if (midiPeekActive_) {
+        endMidiPeekAndRestore();
+    }
+    clearMidiAdjustHolds();
+    midiPunchToastHold_ = false;
+    savedMidiPunchKind_ = KeyPunchKind::None;
     const KnobRate rate = hud_.knobRate;
 
     if (hud_.rateHoldActive) {
         knobTurnedDuringRateHold_ = true;
     }
+    midiOut_.clearIncomingSuppression();
 
     if (keyboard_.isShiftHeld()) {
         if (encoder == EncoderId::Algorithm) {
@@ -155,12 +203,17 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
                 }
             }
             keyboard_.clearShiftNotices();
-            hud_.shiftFocus = ShiftFocus::Tempo;
-            keyboard_.evaluate(state_, hud_);
+            evaluateCombinedKeybed();
             hud_.activePunch = KeyPunchKind::None;
-            hud_.knobBank = KnobBankMode::None;
-            hud_.mode = HudMode::ShiftMap;
-            env_.latchPage();
+            if (keyboard_.isPhysicalShiftHeld()) {
+                hud_.shiftFocus = ShiftFocus::Tempo;
+                hud_.knobBank = KnobBankMode::None;
+                hud_.mode = HudMode::ShiftMap;
+                env_.latchPage();
+            } else {
+                hud_.knobBank = anyPageOpen() ? baseKnobBank() : KnobBankMode::None;
+                triggerHud(HudMode::MasterTempo, hud_.focusedVoice, kNoFocusedKnob);
+            }
             publishState();
             return;
         }
@@ -169,8 +222,13 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             const int32_t nextIdx = stepClampedDetent(static_cast<int32_t>(keyboard_.model()),
                                                       maxModel, ticks, rate, selectTickAccum_);
             const auto nextModel = static_cast<KeyboardModel>(nextIdx);
+            if (!keyboard_.isPhysicalShiftHeld()) {
+                applyKeyboardModel(nextModel);
+                return;
+            }
             if (nextModel != keyboard_.model()) {
                 keyboard_.setModel(nextModel);
+                midiKeybed_.onLatchStateChanged(keyboard_.isKeyHoldLatched());
                 looper_.onKeyboardModelChanged();
                 settingsDirty_ = true;
                 snapshots_.cancelMomentaryIfActive(state_);
@@ -182,7 +240,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             }
             keyboard_.clearShiftNotices();
             hud_.shiftFocus = ShiftFocus::Model;
-            keyboard_.evaluate(state_, hud_);
+            evaluateCombinedKeybed();
             hud_.activePunch = KeyPunchKind::None;
             hud_.knobBank = KnobBankMode::None;
             hud_.mode = HudMode::ShiftMap;
@@ -198,6 +256,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             hud_.snapshotToast = SnapshotToastKind::None;
             const uint8_t prevSlot = snapshots_.activeSlot();
             if (snapshots_.morphByEncoder(ticks, rate, state_)) {
+                uncatchPatchMidiCcs();
                 clearAutoPatchHistory();
                 if (snapshots_.activeSlot() != prevSlot) {
                     settingsDirty_ = true;
@@ -208,12 +267,17 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             snapshots_.syncHud(hud_);
             hud_.snapshotToastSlot = snapshots_.activeSlot();
             keyboard_.clearShiftNotices();
-            hud_.shiftFocus = ShiftFocus::Scene;
-            keyboard_.evaluate(state_, hud_);
+            evaluateCombinedKeybed();
             hud_.activePunch = KeyPunchKind::None;
-            hud_.knobBank = KnobBankMode::None;
-            hud_.mode = HudMode::ShiftMap;
-            env_.latchPage();
+            if (keyboard_.isPhysicalShiftHeld()) {
+                hud_.shiftFocus = ShiftFocus::Scene;
+                hud_.knobBank = KnobBankMode::None;
+                hud_.mode = HudMode::ShiftMap;
+                env_.latchPage();
+            } else {
+                hud_.knobBank = anyPageOpen() ? baseKnobBank() : KnobBankMode::None;
+                triggerHud(HudMode::SnapshotSlot, snapshots_.activeSlot(), kNoFocusedKnob);
+            }
             return;
         }
         return;
@@ -237,6 +301,7 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         }
         state_.global.circuitCoupling =
             adjustLinear01(state_.global.circuitCoupling, ticks, rate, 0.0f, 1.0f);
+        uncatchPatchMidiCcs();
         snapshots_.notifyManualEdit(state_);
         livePatchDirty_ = true;
         snapshots_.syncHud(hud_);
@@ -255,8 +320,8 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
                 stepClampedDetent(curMode, kMaxSaveMode, ticks, rate, selectTickAccum_);
             hud_.savePageMode = static_cast<SavePageMode>(nextMode);
             hud_.knobBank = KnobBankMode::None;
-            if (keyboard_.anyKeyHeld() || looper_.hasLoop()) {
-                keyboard_.evaluate(state_, hud_);
+            if (keyboard_.anyKeyHeld() || midiKeybed_.anyNoteHeld() || looper_.hasLoop()) {
+                evaluateCombinedKeybed();
             }
             latchSwitchHud(HudMode::SaveArmed, ButtonId::Save);
             return;
@@ -372,13 +437,14 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
 
         const uint8_t prevSlot = snapshots_.activeSlot();
         if (snapshots_.morphByEncoder(ticks, rate, state_)) {
+            uncatchPatchMidiCcs();
             clearAutoPatchHistory();
             if (snapshots_.activeSlot() != prevSlot) {
                 settingsDirty_ = true;
             }
             livePatchDirty_ = true;
-            if (keyboard_.anyKeyHeld() || looper_.hasLoop()) {
-                keyboard_.evaluate(state_, hud_);
+            if (keyboard_.anyKeyHeld() || midiKeybed_.anyNoteHeld() || looper_.hasLoop()) {
+                evaluateCombinedKeybed();
             }
             publishState();
         }
@@ -445,6 +511,9 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
             hud_.config.midiTransport = static_cast<MidiTransportMode>(next);
         }
         if (cfgChanged) {
+            if (kIdx == 0u) {
+                uncatchOverlayMidiCcs();
+            }
             settingsDirty_ = true;
             midiNotes_.syncConfig(hud_.config);
             (void)syncClockState();
@@ -501,11 +570,13 @@ void RuidoController::onEncoderDelta(EncoderId encoder, int32_t ticks) noexcept 
         triggerHud(HudMode::VoiceFrequency, kIdx, kIdx);
     }
 
+    uncatchPatchMidiCcs();
     snapshots_.notifyManualEdit(state_);
     livePatchDirty_ = true;
     snapshots_.syncHud(hud_);
-    if (reevalKeyboard || keyboard_.anyKeyHeld() || looper_.hasLoop()) {
-        keyboard_.evaluate(state_, hud_);
+    if (reevalKeyboard || keyboard_.anyKeyHeld() || midiKeybed_.anyNoteHeld() ||
+        looper_.hasLoop()) {
+        evaluateCombinedKeybed();
     }
     publishState();
 }

@@ -4,8 +4,8 @@
 #include "core/LfoMath.h"
 #include "core/Version.h"
 #include "ui/BootIntroData.h"
-#include "ui/FontSansAA.h"
 #include "ui/ScopeTraceMath.h"
+#include "ui/TypographyStyle.h"
 
 #include <cstring>
 
@@ -428,7 +428,7 @@ void BootIntroRenderer::evaluateAtMs(float tMs) noexcept {
         }
     }
 
-    // 5. Small bottom-right firmware version badge (`vX.Y.Z`, unfolds after initial beam strike)
+    // 5. Small bottom-right firmware version badge (`vX.Y.Z beta`, unfolds after beam strike)
     versionAlpha8_ = 0u;
     if (exitFade > 0.002f && tMs > (kUnfoldDelayMs + 20.0f)) {
         const float verIn =
@@ -565,7 +565,7 @@ void BootIntroRenderer::compositeStripChunk(int y0, uint16_t chunkH, uint8_t* lu
 
     if (versionAlpha8_ > 0u) {
         const MonoStripCanvas cv{lumBuf, y0, y0 + static_cast<int>(chunkH), versionAlpha8_};
-        cv.drawSansRight(kFontSansSmall, 228, 218, "v" RUIDO_VERSION_STR, 126u, 0);
+        cv.drawSansRight(kTypoFooterFont, 228, 218, "v" RUIDO_VERSION_STR, kTypoFooterLum, 0);
     }
 }
 

@@ -50,6 +50,10 @@ size_t strlen(const char* s) {
 #include "core/AutoPatch.cpp"
 #include "core/ControllerEncoder.cpp"
 #include "core/ControllerFlows.cpp"
+#include "core/ControllerMidi.cpp"
+#include "core/ControllerMidiKeybed.cpp"
+#include "core/ControllerMidiPickup.cpp"
+#include "core/ControllerMidiSwitches.cpp"
 #include "core/ControllerPageNav.cpp"
 #include "core/GestureLooper.cpp"
 #include "core/KeyboardCircuitLab.cpp"
@@ -57,7 +61,9 @@ size_t strlen(const char* s) {
 #include "core/KeyboardLiveMixer.cpp"
 #include "core/KeyboardRhythmLab.cpp"
 #include "core/LedEngine.cpp"
+#include "core/MidiKeybedEngine.cpp"
 #include "core/MidiNoteEngine.cpp"
+#include "core/MidiOutEngine.cpp"
 #include "core/RuidoController.cpp"
 #include "core/SnapshotBank.cpp"
 #include "core/SnapshotCodec.cpp"
@@ -90,7 +96,7 @@ constexpr size_t kMaxScopeBatch = 512u;
 
 // Linear-memory arena starting at 128 KB (0x20000), well above static .rodata/.bss (< 24 KB)
 // and well below downward stack pointer (initialized at 1 MB = 0x100000).
-// Keeps compiled `ruido.wasm` binary ~25 KB instead of embedding 275 KB of zero-filled arrays!
+// Avoids embedding ~290 KB of zero-filled engine/UI/RGBA buffers inside the Wasm data segment.
 constexpr uintptr_t kArenaBase = 0x20000u;
 constexpr uintptr_t kDspArenaAddr = kArenaBase;
 constexpr uintptr_t kCtrlArenaAddr = (kDspArenaAddr + sizeof(ruido::DroneEngine) + 63u) & ~63u;
@@ -149,7 +155,6 @@ void refreshSummary() noexcept {
         static_cast<float>(static_cast<int>(gCtrl->hud().knobRate));
     gSummaryOut[WasmSummaryIdx::kMonoCollapse] = st.global.monoCollapse ? 1.0f : 0.0f;
     gSummaryOut[WasmSummaryIdx::kMasterRun] = st.global.masterRun ? 1.0f : 0.0f;
-    gSummaryOut[WasmSummaryIdx::kPitchPressureMode] = st.global.pitchPressureMode ? 1.0f : 0.0f;
     gSummaryOut[WasmSummaryIdx::kSaveArmed] = gCtrl->hud().saveArmed ? 1.0f : 0.0f;
     gSummaryOut[WasmSummaryIdx::kLfoPageOpen] = gCtrl->hud().lfoPageOpen ? 1.0f : 0.0f;
     gSummaryOut[WasmSummaryIdx::kLfoVoiceFocus] = static_cast<float>(gCtrl->hud().lfoVoiceFocus);
@@ -593,6 +598,14 @@ int32_t wasm_ui_consume_dirty() {
     const int32_t wasDirty = gControlDirty ? 1 : 0;
     gControlDirty = false;
     return wasDirty;
+}
+
+RUIDO_EXPORT("wasm_ui_pop_midi_out")
+uint32_t wasm_ui_pop_midi_out() {
+    if (gCtrl == nullptr) {
+        return 0u;
+    }
+    return gCtrl->popMidiOutPacked();
 }
 
 } // extern "C"

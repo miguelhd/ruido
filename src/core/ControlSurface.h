@@ -10,7 +10,6 @@
 
 namespace ruido {
 
-inline constexpr size_t kNumEncoders = 7u;
 inline constexpr size_t kNumPanelButtons = 14u;
 inline constexpr size_t kNumBlackKeys = 11u;
 inline constexpr size_t kNumWhiteKeys = 16u;
@@ -152,14 +151,9 @@ constexpr float scopeTimebaseNorm01(ScopeTimebase tb) noexcept {
     return static_cast<float>(idx) * 0.2f;
 }
 
-inline constexpr uint8_t kPhantomButtonBase = 0u;
 inline constexpr uint8_t kPhantomBlackKeyBase = 14u;
 inline constexpr uint8_t kPhantomWhiteKeyBase = 25u;
 inline constexpr uint8_t kNumPhantomChannels = 41u;
-
-inline constexpr std::array<ButtonId, 1> kPhantomPinButtons = {
-    ButtonId::Env,
-};
 
 inline constexpr std::array<ButtonId, kNumPanelButtons> kPhantomButtonOrder = {
     ButtonId::Env,     ButtonId::Arp,  ButtonId::Seq,  ButtonId::Rec,      ButtonId::OctMinus,
@@ -217,6 +211,7 @@ constexpr bool isKeyLoopLoaded(KeyLoopState st) noexcept {
 
 inline constexpr size_t kKeyLoopWaveBins = 40u;
 inline constexpr size_t kKeyLoopWavePackedBytes = kKeyLoopWaveBins / 2u;
+inline constexpr size_t kNumHudPickupSlots = 5u; // [0..3] = 4 knob columns, [4] = top header track
 inline constexpr uint8_t kKeyLoopBeatQuarter = 252u;   // 1/4 BEAT
 inline constexpr uint8_t kKeyLoopBeatEighth = 253u;    // 1/8 BEAT
 inline constexpr uint8_t kKeyLoopBeatSixteenth = 254u; // 1/16 BEAT
@@ -245,24 +240,20 @@ enum class HudMode : uint8_t {
     RailCoupling = 8,
     ScopeTimebase = 9,
     KnobRate = 10,
-    VoiceGate = 11,
-    VoicePressure = 12,
-    SnapshotSlot = 13,
-    OutputRouting = 14,
-    AudioOutput = 15,
-    SaveArmed = 16,
-    ScopeFreeze = 17,
-    VoiceLfo = 18,
-    GlobalConfig = 19,
-    KeyboardModel = 20, // Latching SEL Keyboard Model status & guidance screen
-    KeyboardPlay = 21,  // Momentary live punch-in routed 1-to-1 to native Ruido views
-    MasterTempo = 22,   // SHIFT + ALGORITHM / TAP TEMPO Master Tempo control
-    KeyHold = 23,       // MONO switch Key Hold latch / release toast
-    ShiftMap = 24,      // Universal Full-Chassis SHIFT Map overlay while 11th key is held
-    MidiSeq = 25,       // Latching SEQ MIDI note monitor & configuration page (ButtonId::Seq)
-    AutoPatch = 26,     // Latching lightweight AUTO RUIDO PATCH screen (ButtonId::Arp)
-    KeyLoop = 27,       // Latching REC KEY LOOP 20-pad motion looper screen (ButtonId::Rec)
-    Count = 28
+    SnapshotSlot = 11,
+    AudioOutput = 12,
+    SaveArmed = 13,
+    VoiceLfo = 14,
+    GlobalConfig = 15,
+    KeyboardModel = 16, // Latching SEL Keyboard Model status & guidance screen
+    KeyboardPlay = 17,  // Momentary live punch-in routed 1-to-1 to native Ruido views
+    MasterTempo = 18,   // SHIFT + ALGORITHM / TAP TEMPO Master Tempo control
+    KeyHold = 19,       // MONO switch Key Hold latch / release toast
+    ShiftMap = 20,      // Universal Full-Chassis SHIFT Map overlay while 11th key is held
+    MidiSeq = 21,       // Latching SEQ MIDI note monitor & configuration page (ButtonId::Seq)
+    AutoPatch = 22,     // Latching lightweight AUTO RUIDO PATCH screen (ButtonId::Arp)
+    KeyLoop = 23,       // Latching REC KEY LOOP 20-pad motion looper screen (ButtonId::Rec)
+    Count = 24
 };
 
 // Active momentary punch-in family displayed in the top header during HudMode::KeyboardPlay
@@ -402,10 +393,12 @@ enum class CapsuleToastKind : uint8_t {
     LoopErased = 6,
     LoopPaused = 7,
     LoopPlaying = 8,
+    MacrosCleared = 9,
+    Shift = 10,
+    TapTempo = 11,
 };
 
 struct HudState {
-    GlobalConfigState config{};
     std::array<float, kNumSnapshots> snapshotWeights{1.0f, 0.0f, 0.0f, 0.0f};
     float activePunchValue = 0.0f;    // Live acoustic readout (pressure 0..1, Hz, or octave/ratio)
     float morphPosition = 1.0f;       // [0.0f, 1.0f] snapshot glide/pressure morph progress
@@ -421,6 +414,7 @@ struct HudState {
     uint16_t keyLoopTakeMs = 0u;      // Full recorded take length in ms (0..20000)
     uint16_t keyLoopStartMs = 0u;     // [0..keyLoopTakeMs] KNOB 1 loop START time in ms
     uint16_t keyLoopEndMs = 0u;       // [0..keyLoopTakeMs] KNOB 4 loop END time in ms
+    GlobalConfigState config{};
     std::array<uint8_t, kNumBlackKeys> blackPressureQ8{};
     std::array<uint8_t, kNumWhiteKeys> whitePressureQ8{};
     HudMode mode = HudMode::None;
@@ -436,6 +430,7 @@ struct HudState {
     uint8_t fxVoiceFocus = 0u;            // 0..3 = OSC 1..4 (SELECT encoder on FX Filter Page)
     uint8_t lfoVoiceFocus = 0u;           // 0..7 = LFO A/B OSC 1..4 (SELECT encoder on LFO Page)
     uint8_t configCursor = 0u;            // 0..kNumGlobalConfigItems-1 (SELECT in GLOBAL CONFIG)
+    uint8_t midiConfigCursor = 0u; // 0..kNumMidiConfigItems-1 (SELECT in GLOBAL CONFIG -> MIDI)
     ConfigSubView configSubView = ConfigSubView::List; // Operational sub-screen in GLOBAL CONFIG
     uint8_t configResetTicks = 0u;        // 0..24 CW confirmation ticks in FactoryResetConfirm
     uint8_t snapshotSlot = 0u;            // 0..3 active/selected Snapshot 1..4
@@ -496,6 +491,11 @@ struct HudState {
     uint8_t arpPulseQ8 = 0u;      // [0..255] brief ARP LED flash pulse on roll / undo
     CapsuleToastKind capsuleToast = CapsuleToastKind::None; // Momentary center stadium capsule
     uint8_t capsuleAlphaQ8 = 0u; // [0..255] 150 ms fade-in -> 1.0 s hold -> 150 ms fade-out
+    std::array<uint8_t, kNumHudPickupSlots> pickupPos7{};    // [0..127] visual slot coordinate
+    std::array<uint8_t, kNumHudPickupSlots> pickupAlphaQ8{}; // [0..255] blurry/condensing opacity
+    std::array<uint8_t, kNumHudPickupSlots> pickupTightQ8{}; // [0..255] proximity -> catch focus
+    uint8_t activeAdjustMask = 0u; // Bits 0..3 = active 2D graph position dots while adjusting
+    bool midiShiftHeld = false;    // External MIDI SHIFT hold modifier
 };
 
 constexpr bool hasSnapshotResultToast(const HudState& hud) noexcept {
@@ -553,7 +553,7 @@ constexpr uint8_t resolveFilterViewVoice(const HudState& hud) noexcept {
     if (hud.mode == HudMode::KeyboardPlay && hud.activePunch == KeyPunchKind::VoiceFormant) {
         return hud.activePunchVoice & 3u;
     }
-    return (hud.mode == HudMode::VoicePressure) ? (hud.focusedVoice & 3u) : (hud.fxVoiceFocus & 3u);
+    return hud.fxVoiceFocus & 3u;
 }
 
 // Software-PWM brightness [0.0f, 1.0f] across all 42 physical LED channels on the M-VAVE FM-1:

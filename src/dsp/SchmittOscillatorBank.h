@@ -43,8 +43,10 @@ class SchmittOscillatorBank {
                        float circuitCoupling, bool freezeDrift = false,
                        float hardSync = 0.0f) noexcept;
 
-    // Fast 4x-oversampled multi-frame span synthesis path for unpatched voices (hoists coupling,
-    // hard-sync thresholds, PWM duty reciprocals, and denormal scrubbing across `numFrames`).
+    using CapRampSpan = std::array<std::array<float, kOversampleFactor>, kMaxFilterSpanFrames>;
+
+    // Fast 4x-oversampled multi-frame span synthesis path (hoists coupling, hard-sync thresholds,
+    // PWM duty reciprocals, optional Cross-Pin exponential FM, and float32 cap-ramp capture).
     void processSpan4x(
         std::array<std::array<float, kOversampleFactor>, kMaxFilterSpanFrames>* __restrict spanSub,
         uint8_t* __restrict spanRising, std::array<uint8_t, kNumOscillators>& totalRisingCounts,
@@ -53,55 +55,13 @@ class SchmittOscillatorBank {
         const std::array<float, kNumOscillators>& __restrict startPw,
         const std::array<float, kNumOscillators>& __restrict endPw,
         const std::array<float, kNumOscillators>& __restrict drift, float circuitCoupling,
-        bool freezeDrift, float hardSync, std::array<float, kNumOscillators>& outLastSamples,
-        std::array<float, kNumOscillators>& outLastCapRamp,
-        std::array<float, kNumOscillators>* optGateHigh = nullptr,
-        std::array<float, kNumOscillators>* optDriftNorm = nullptr) noexcept;
+        bool freezeDrift, float hardSync, std::array<float, kNumOscillators>* optGateHigh = nullptr,
+        std::array<float, kNumOscillators>* optDriftNorm = nullptr,
+        uint16_t* __restrict optSubRising4x = nullptr,
+        const std::array<float, kNumOscillators>* optXmodOctSpan = nullptr,
+        uint8_t xmodVoiceMask = 0u, CapRampSpan* __restrict optCapRamp = nullptr,
+        uint8_t needCapRampMask = 0u) noexcept;
 
-    // Precomputed span context for Circuit Lab patched sub-stepping (XMod / Fold / Crush / Ring):
-    // hoists coupling thresholds, hard-sync thresholds, endpoint PWM duty reciprocals, and
-    // base-rate thermal drift updates out of the 176.47 kHz 4x sub-sample inner loop.
-    struct PatchedSpanState {
-        CouplingParams cp{};
-        uint32_t hardSyncThreshold = 0xFFFFFFFFu;
-        float maxBaseInc = 0.0f;
-        std::array<float, kNumOscillators> curBaseScale{};
-        std::array<float, kNumOscillators> halfInvHigh{};
-        std::array<float, kNumOscillators> halfInvLow{};
-        std::array<float, kNumOscillators> stepInvHigh{};
-        std::array<float, kNumOscillators> stepInvLow{};
-        std::array<float, kNumOscillators> driftClamped{};
-        std::array<float, kNumOscillators> railScaledScale{};
-        std::array<uint32_t, kNumOscillators> incHigh{};
-        std::array<uint32_t, kNumOscillators> incLow{};
-        uint8_t needCapRampMask = 0x0Fu;
-        uint8_t xmodVoiceMask = 0x0Fu;
-        bool syncActive = false;
-        bool anyPwSweep = false;
-        bool freezeDrift = false;
-    };
-
-    void preparePatchedSpan(PatchedSpanState& st, float invSpan,
-                            const std::array<float, kNumOscillators>& startFreqHz,
-                            const std::array<float, kNumOscillators>& endFreqHz,
-                            const std::array<float, kNumOscillators>& startPw,
-                            const std::array<float, kNumOscillators>& endPw,
-                            const std::array<float, kNumOscillators>& drift, float circuitCoupling,
-                            bool freezeDrift, float hardSync, uint8_t needCapRampMask,
-                            uint8_t xmodVoiceMask = 0x0Fu) noexcept;
-    void beginPatchedFrame(PatchedSpanState& st,
-                           const std::array<float, kNumOscillators>& frameFreqHz) noexcept;
-    uint8_t stepPatchedSubSample(PatchedSpanState& st,
-                                 const std::array<float, kNumOscillators>& subFreqHz,
-                                 bool recalcXmodInc, std::array<float, kNumOscillators>& outSamples,
-                                 std::array<float, kNumOscillators>& outCapRamp) noexcept;
-    void stepPatchedSubPair(PatchedSpanState& st,
-                            const std::array<float, kNumOscillators>& pairFreqHz,
-                            std::array<float, kNumOscillators>& outSamples0,
-                            std::array<float, kNumOscillators>& outSamples1,
-                            std::array<float, kNumOscillators>& outCapRamp0,
-                            std::array<float, kNumOscillators>& outCapRamp1, uint8_t& outRising0,
-                            uint8_t& outRising1) noexcept;
     void finishPatchedSpan(std::array<float, kNumOscillators>* optGateHigh,
                            std::array<float, kNumOscillators>* optDriftNorm) noexcept;
 
@@ -164,6 +124,17 @@ class SchmittOscillatorBank {
                                     uint32_t incLow) noexcept;
     static uint32_t fastRisingEdge(VoiceState& v, uint32_t overLow, uint32_t incLow,
                                    uint32_t incHigh) noexcept;
+    static uint32_t stepVoiceFast4x(VoiceState& __restrict v, float* __restrict dst4,
+                                    float* __restrict optCap4, uint32_t incHigh, uint32_t incLow,
+                                    float rcPole, float rcLpAlpha, bool doRcTilt) noexcept;
+    static void stepVoiceSync4x(VoiceState& __restrict v, size_t voiceIdx, float* __restrict dst4,
+                                float* __restrict optCap4, uint32_t incHigh, uint32_t incLow,
+                                float rcPole, float rcLpAlpha, bool doRcTilt, bool syncActive,
+                                uint32_t hardSyncThreshold, bool chaosSync,
+                                uint32_t syncCapturePhase,
+                                const std::array<uint8_t, 4>& prevFrameRise,
+                                std::array<uint8_t, 4>& curFrameRise, uint8_t& osc0WrapMask,
+                                std::array<float, 4>& osc0WrapD, uint8_t& ioTotalRising) noexcept;
     void processFastDroneSpan4x(
         std::array<std::array<float, kOversampleFactor>, kMaxFilterSpanFrames>* __restrict spanSub,
         uint8_t* __restrict spanRising, std::array<uint8_t, kNumOscillators>& totalRisingCounts,
@@ -183,7 +154,10 @@ class SchmittOscillatorBank {
         const std::array<float, kNumOscillators>& __restrict startPw,
         const std::array<float, kNumOscillators>& __restrict endPw,
         const std::array<float, kNumOscillators>& __restrict drift, const CouplingParams& cp,
-        bool freezeDrift, bool syncActive, uint32_t hardSyncThreshold) noexcept;
+        bool freezeDrift, bool syncActive, uint32_t hardSyncThreshold,
+        uint16_t* __restrict optSubRising4x,
+        const std::array<float, kNumOscillators>* optXmodOctSpan, uint8_t xmodVoiceMask,
+        CapRampSpan* __restrict optCapRamp, uint8_t needCapRampMask) noexcept;
     void initSpanVoiceTables(size_t i, float sHz, float eHz, float sPw, float ePw, float driftAmt,
                              float maxPullScale, float invSpan, float maxSafePeakHz,
                              float& outCurBaseScale, float& outHalfInvHigh, float& outHalfInvLow,

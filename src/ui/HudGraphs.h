@@ -15,7 +15,6 @@
 namespace ruido {
 
 // Full-screen (x = 0..239 edge-to-edge, y = 26..183) MS-20 dual-filter graph & backdrop dim
-inline constexpr int kFilterXStart = 0;
 inline constexpr size_t kFilterSweepPts = kDisplayWidth + 1u;
 inline constexpr float kFilterLogMin = cxLog2Pos(kFilterCutoffMinHz);
 inline constexpr float kFilterLogSpan = cxLog2Pos(kFilterCutoffMaxHz) - kFilterLogMin;
@@ -23,7 +22,6 @@ inline constexpr float kFilterYTop = kGraphTopY;
 inline constexpr float kFilterYZeroDb = 84.2f;
 inline constexpr float kFilterYBot = kGraphBaselineY;
 inline constexpr float kFilterDbToPx = 3.30f;
-inline constexpr float kFilterBgDimDepth = 1.0f; // 100% BG waveform hide behind active menus
 
 inline constexpr float filterNormToScreenX(float u01) noexcept {
     return clampf(u01 * static_cast<float>(kDisplayWidth) - 0.5f, 0.0f,
@@ -138,20 +136,17 @@ class HudGraphs {
     void clearImmediate() noexcept;
     void stepFadeOut(float dtClamped) noexcept;
     bool hasResidualPhase() const noexcept {
-        return filterGraphPhase_ > 0.002f || lfoGraphPhase_ > 0.002f || filterBackdropDim_ > 0.002f;
+        return filterGraphPhase_ > 0.002f || lfoGraphPhase_ > 0.002f;
     }
 
     void update(float dtClamped, const EngineControlState& control, const HudState& rawHud,
-                const HudState& effectiveHud, bool extraCenterViewActive,
-                const LfoSignalArray& lfoOutput, const LfoDriftArray& lfoDriftPacked,
-                float rhythmPhase01 = 0.0f, uint8_t stutterGateMask = 0x0Fu,
-                CoProcYieldFn coProcYield = nullptr) noexcept;
+                const HudState& effectiveHud, const LfoSignalArray& lfoOutput,
+                const LfoDriftArray& lfoDriftPacked, float rhythmPhase01 = 0.0f,
+                uint8_t stutterGateMask = 0x0Fu, CoProcYieldFn coProcYield = nullptr) noexcept;
 
     float filterGraphPhase() const noexcept { return filterGraphPhase_; }
 
     float lfoGraphPhase() const noexcept { return lfoGraphPhase_; }
-
-    float backdropDim() const noexcept { return filterBackdropDim_; }
 
     void compositeLfoStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
                            uint16_t* linScratch, float effLfoAlpha01, uint8_t lfoAlpha8,
@@ -161,17 +156,19 @@ class HudGraphs {
 
     void compositeFilterStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
                               uint16_t* linScratch, float effFilterAlpha01, uint8_t filterAlpha8,
+                              uint8_t uiAlpha8, const HudState& hud,
                               CoProcYieldFn coProcYield = nullptr) const noexcept;
 
   private:
     void updateFilterGraph(float dtClamped, bool snapImmediate,
                            const std::array<ModulatedFilterParams, kNumOscillators>& mods,
-                           bool unified, CoProcYieldFn coProcYield) noexcept;
+                           bool unified, const HudState& hud, CoProcYieldFn coProcYield) noexcept;
     void updateLfoGraph(float dtClamped, bool snapImmediate, const EngineControlState& control,
                         const HudState& effectiveHud, const LfoSignalArray& lfoOutput,
                         const LfoDriftArray& lfoDriftPacked, CoProcYieldFn coProcYield) noexcept;
 
     std::array<std::array<int16_t, kFilterSweepPts>, kNumOscillators> filterCurvesFixed_{};
+    std::array<int16_t, kNumOscillators> filterMinYFixed_{};
     float filterDivergenceSmooth_ = 0.0f;
     float filterHpBeadX_ = 0.0f;
     float filterHpBeadY_ = kFilterYZeroDb;
@@ -182,12 +179,14 @@ class HudGraphs {
     float filterLpBeadInt_ = 0.0f;
     float filterLpBeadRad_ = 2.0f;
     float filterGraphPhase_ = 0.0f;
-    float filterBackdropDim_ = 0.0f;
+    std::array<uint8_t, 4> filterLiveRef7_{0u, 0u, 127u, 0u};
 
     // [0] = focused LFO slot curve, [1] = same-oscillator sibling companion curve
     std::array<std::array<int16_t, kTracePoints>, 2> lfoCurvesFixed_{};
     float lfoBeadIntensity_ = 0.0f;
-    std::array<uint8_t, 2> lfoBeadBankIdx_{0u, 4u};
+    uint8_t lfoBeadBankPacked_ = 0x40u; // low nibble = main bank 0..7, high nibble = sibling 0..7
+    uint8_t filterHpShowQ8_ = 0u;
+    uint8_t filterLpShowQ8_ = 0u;
     float lfoSiblingWeight_ = 0.0f;
     float lfoGraphPhase_ = 0.0f;
 };

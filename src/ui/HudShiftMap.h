@@ -6,10 +6,10 @@
 #include "core/KeyboardModelSpec.h"
 #include "core/LfoMath.h"
 #include "core/VoiceCircuit.h"
-#include "ui/FontSansAA.h"
 #include "ui/HudKeybedInspector.h"
 #include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
+#include "ui/TypographyStyle.h"
 
 #include <array>
 #include <cstddef>
@@ -136,11 +136,13 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
             }
         }
         if (showArpUndo) {
-            cv.drawSansCentered(kFontSansSmall, 163, 57, "UNDO", undoHot ? 255u : 236u, 0);
+            cv.drawSansCentered(kTypoLabelFont, 163, 57, "UNDO",
+                                undoHot ? kTypoActiveLum : kTypoRestLum, 0);
             cv.drawVerticalSlit(163.25f, 67.0f, 71.5f, undoHot ? 242.0f : 152.0f);
         }
         if (showRecLoop) {
-            cv.drawSansCentered(kFontSansSmall, 210, 57, "LOOP", loopHot ? 255u : 236u, 0);
+            cv.drawSansCentered(kTypoLabelFont, 210, 57, "LOOP",
+                                loopHot ? kTypoActiveLum : kTypoRestLum, 0);
             cv.drawVerticalSlit(209.75f, 67.0f, 71.5f, loopHot ? 242.0f : 152.0f);
         }
         if (coProcYield != nullptr) {
@@ -157,7 +159,8 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
             cv.drawOpticalBead(50.0f, 45.0f, 0.92f, 1.85f);
         }
         cv.drawHorizontalFilament(57.5f, 65.5f, 45.0f, modelHot ? 242.0f : 152.0f, 0.58f, false);
-        cv.drawSans(kFontSansSmall, 68, 40, "KEYBOARD", modelHot ? 255u : 236u, 0);
+        cv.drawSans(kTypoLabelFont, 68, 40, "KEYBOARD", modelHot ? kTypoActiveLum : kTypoRestLum,
+                    0);
 
         const float algoTurns = -0.375f + 0.75f * normalizeClockBpmLog01(hud.effectiveClockBpm);
         fillKeybedStadiumSDF(cv, 44.3f, 56.8f, 55.7f, 68.2f, 5.7f, tempoHot ? 48u : 19u,
@@ -167,7 +170,7 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
             cv.drawOpticalBead(50.0f, 62.5f, 0.94f, 1.90f);
         }
         cv.drawHorizontalFilament(57.5f, 65.5f, 62.5f, tempoHot ? 242.0f : 152.0f, 0.58f, false);
-        cv.drawSans(kFontSansSmall, 68, 57, "TEMPO", tempoHot ? 255u : 236u, 0);
+        cv.drawSans(kTypoLabelFont, 68, 57, "TEMPO", tempoHot ? kTypoActiveLum : kTypoRestLum, 0);
     }
 
     // 3. Single Continuous Full-Width 27-Key Stadium Well (`x = 16..224, y = 92..151`)
@@ -194,7 +197,8 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
         const float kbL = shiftBlackX(0u) - 3.2f;
         const float kbR = shiftBlackX(2u) + 3.2f;
         const int kbMid = static_cast<int>(0.5f * (kbL + kbR) + 0.5f);
-        cv.drawSansCentered(kFontSansSmall, kbMid, 74, "KEYBOARD", modelHot ? 255u : 236u, 0);
+        cv.drawSansCentered(kTypoLabelFont, kbMid, 74, "KEYBOARD",
+                            modelHot ? kTypoActiveLum : kTypoRestLum, 0);
         const float kbBrkLum = modelHot ? 235.0f : 148.0f;
         cv.drawHorizontalFilament(kbL, kbR, 89.2f, kbBrkLum, 0.58f, true);
         cv.drawVerticalSlit(kbL, 89.2f, 94.2f, kbBrkLum);
@@ -203,13 +207,14 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
         const float shiftKeyX = shiftBlackX(kShiftBlackKeyIdx);
         if (showRecLoop) {
             constexpr float kShiftLblX = 186.0f;
-            cv.drawSansCentered(kFontSansSmall, static_cast<int>(kShiftLblX), 74, "SHIFT", 242u, 0);
+            cv.drawSansCentered(kTypoLabelFont, static_cast<int>(kShiftLblX), 74, "SHIFT",
+                                kTypoActiveLum, 0);
             cv.drawVerticalSlit(kShiftLblX, 86.5f, 89.2f, 214.0f);
             cv.drawHorizontalFilament(kShiftLblX, shiftKeyX, 89.2f, 214.0f, 0.58f, false);
             cv.drawVerticalSlit(shiftKeyX, 89.2f, 94.2f, 214.0f);
         } else {
-            cv.drawSansCentered(kFontSansSmall, static_cast<int>(shiftKeyX + 0.5f), 74, "SHIFT",
-                                242u, 0);
+            cv.drawSansCentered(kTypoLabelFont, static_cast<int>(shiftKeyX + 0.5f), 74, "SHIFT",
+                                kTypoActiveLum, 0);
             cv.drawVerticalSlit(shiftKeyX, 86.5f, 94.2f, 214.0f);
         }
 
@@ -342,8 +347,8 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
             cv.drawHorizontalFilament(xL, xR, 165.0f, brkLum, 0.58f, true);
             cv.drawVerticalSlit(xL, 162.5f, 165.0f, brkLum);
             cv.drawVerticalSlit(xR, 162.5f, 165.0f, brkLum);
-            cv.drawSansCentered(kFontSansSmall, static_cast<int>(0.5f * (xL + xR) + 0.5f), 169, lbl,
-                                hot ? 255u : 242u, 0);
+            cv.drawSansCentered(kTypoLabelFont, static_cast<int>(0.5f * (xL + xR) + 0.5f), 169, lbl,
+                                hot ? kTypoActiveLum : kTypoRestLum, 0);
         };
         drawShiftZoneBracket(shiftWhiteX(kSceneWhiteKeyBase) - 3.2f,
                              shiftWhiteX(kSceneWhiteKeyBase + 3u) + 3.2f, "SCENE", sceneHot);
@@ -366,9 +371,9 @@ inline void compositeFullChassisShiftStrip(const MonoStripCanvas& cv,
                            : soloHot  ? keyPunchGuidanceDesc(KeyPunchKind::SpotlightSolo)
                                       : "USE LIT CONTROLS WHILE HOLDING SHIFT";
         const uint8_t descLum = (tempoHot || modelHot || undoHot || loopHot || sceneHot || soloHot)
-                                    ? 195u
-                                    : kKeybedFooterLine1Lum;
-        cv.drawSansCentered(kFontSansSmall, 120, showPressBar ? 208 : kKeybedFooterSingleY, desc,
+                                    ? kTypoSectionHeadingLum
+                                    : kTypoFooterLum;
+        cv.drawSansCentered(kTypoFooterFont, 120, showPressBar ? 208 : kTypoFooterSingleY, desc,
                             descLum, 0);
     }
 }

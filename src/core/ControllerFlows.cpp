@@ -68,6 +68,7 @@ void RuidoController::stepCapsuleToast(float dtSec) noexcept {
     }
     const bool isRateCapsule = (hud_.capsuleToast == CapsuleToastKind::Fine ||
                                 hud_.capsuleToast == CapsuleToastKind::Coarse);
+    const bool isShiftCapsule = (hud_.capsuleToast == CapsuleToastKind::Shift);
     if (isRateCapsule && !hud_.rateHoldActive) {
         capsuleTimerTenthsMs_ = 0u;
         hud_.capsuleToast = CapsuleToastKind::None;
@@ -77,7 +78,7 @@ void RuidoController::stepCapsuleToast(float dtSec) noexcept {
     constexpr uint16_t kHoldStartTenthsMs =
         static_cast<uint16_t>(kCapsuleFadeTenthsMs + kCapsuleHoldTenthsMs);
     const uint32_t stepTenths = static_cast<uint32_t>(dtSec * 10000.0f + 0.5f);
-    if (isRateCapsule && hud_.rateHoldActive) {
+    if ((isRateCapsule && hud_.rateHoldActive) || (isShiftCapsule && hud_.midiShiftHeld)) {
         if (capsuleTimerTenthsMs_ > kHoldStartTenthsMs) {
             const uint32_t remFade = capsuleTimerTenthsMs_ - kHoldStartTenthsMs;
             capsuleTimerTenthsMs_ = (stepTenths >= remFade)
@@ -88,6 +89,19 @@ void RuidoController::stepCapsuleToast(float dtSec) noexcept {
         }
         hud_.capsuleAlphaQ8 = computeCapsuleAlphaQ8(capsuleTimerTenthsMs_);
         return;
+    }
+    if (isShiftCapsule && !hud_.midiShiftHeld) {
+        // Released MIDI SHIFT: if already at 100% hold, begin smooth 150 ms fade-out immediately;
+        // if tapped very briefly while still fading in, hold briefly (180 ms) after fade-in so the
+        // SHIFT pill always flashes legibly even on quick taps.
+        constexpr uint16_t kQuickTapCapTenthsMs =
+            static_cast<uint16_t>(kCapsuleFadeTenthsMs + 1800u);
+        if (capsuleTimerTenthsMs_ <= kHoldStartTenthsMs &&
+            capsuleTimerTenthsMs_ > kQuickTapCapTenthsMs) {
+            capsuleTimerTenthsMs_ = (capsuleTimerTenthsMs_ == kHoldStartTenthsMs)
+                                        ? kCapsuleFadeTenthsMs
+                                        : kQuickTapCapTenthsMs;
+        }
     }
     if (stepTenths >= capsuleTimerTenthsMs_) {
         capsuleTimerTenthsMs_ = 0u;
@@ -106,6 +120,15 @@ void RuidoController::stepCapsuleToast(float dtSec) noexcept {
 void RuidoController::closeAutoPatchPage() noexcept {
     hud_.arpPageOpen = false;
     hud_.arpPulseQ8 = 0u;
+    if (midiPeekActive_ && midiPeekSave_.arpPageOpen) {
+        midiPeekSave_.arpPageOpen = false;
+        if (midiPeekSave_.latchedHudMode == HudMode::AutoPatch) {
+            midiPeekSave_.latchedHudMode = HudMode::None;
+            midiPeekSave_.latchedButton = ButtonId::Count;
+        }
+        midiPeekActive_ = false;
+        midiPeekSave_ = {};
+    }
     if (latchedHudMode_ == HudMode::AutoPatch) {
         setLatchedPage(HudMode::None, ButtonId::Count);
     }
@@ -161,6 +184,7 @@ void RuidoController::triggerAutoRuidoPatch() noexcept {
     PatchFrame next{};
     (void)autoPatch_.generateNext(next);
     applyPatchFrame(next, state_);
+    uncatchPatchMidiCcs();
     snapshots_.notifyManualEdit(state_);
     snapshots_.syncHud(hud_);
     livePatchDirty_ = true;
@@ -172,7 +196,7 @@ void RuidoController::triggerAutoRuidoPatch() noexcept {
     hud_.arpPulseQ8 = 255u;
     hud_.knobBank = KnobBankMode::None;
     latchSwitchHud(HudMode::AutoPatch, ButtonId::Arp);
-    keyboard_.evaluate(state_, hud_);
+    evaluateCombinedKeybed();
     publishState();
 }
 
@@ -210,9 +234,10 @@ void RuidoController::undoAutoRuidoPatch() noexcept {
         applyPatchFrame(decodePatchSnapshot(entry.snapshot), state_);
         snapshots_.notifyManualEdit(state_);
     }
+    uncatchPatchMidiCcs();
     snapshots_.syncHud(hud_);
     livePatchDirty_ = true;
-    keyboard_.evaluate(state_, hud_);
+    evaluateCombinedKeybed();
     publishState();
 
     hud_.arpRollNum = entry.prevRollNum;
@@ -301,7 +326,7 @@ void RuidoController::triggerKeyLoopButton() noexcept {
     looper_.syncHud(hud_);
     hud_.knobBank = baseKnobBank();
     latchSwitchHud(HudMode::KeyLoop, ButtonId::Rec);
-    keyboard_.evaluate(state_, hud_);
+    evaluateCombinedKeybed();
     publishState();
 }
 
@@ -317,7 +342,7 @@ void RuidoController::beginShiftRecHold() noexcept {
         hud_.mode = HudMode::KeyLoop;
         hud_.knobBank = baseKnobBank();
         env_.latchPage();
-    } else if (keyboard_.isShiftHeld()) {
+    } else if (keyboard_.isPhysicalShiftHeld()) {
         hud_.mode = HudMode::ShiftMap;
         hud_.knobBank = KnobBankMode::None;
         env_.latchPage();
@@ -348,13 +373,13 @@ void RuidoController::toggleKeyLoopPauseFromShift() noexcept {
     } else {
         triggerCapsuleToast(nowPlaying ? CapsuleToastKind::LoopPlaying
                                        : CapsuleToastKind::LoopPaused);
-        if (keyboard_.isShiftHeld()) {
+        if (keyboard_.isPhysicalShiftHeld()) {
             hud_.mode = HudMode::ShiftMap;
             hud_.knobBank = KnobBankMode::None;
             env_.latchPage();
         }
     }
-    keyboard_.evaluate(state_, hud_);
+    evaluateCombinedKeybed();
     publishState();
 }
 
@@ -388,13 +413,116 @@ void RuidoController::stepShiftRecHold(float dtSec) noexcept {
         hud_.mode = HudMode::KeyLoop;
         hud_.knobBank = KnobBankMode::None;
         env_.latchPage();
-    } else if (keyboard_.isShiftHeld()) {
+    } else if (keyboard_.isPhysicalShiftHeld()) {
         hud_.mode = HudMode::ShiftMap;
         hud_.knobBank = KnobBankMode::None;
         env_.latchPage();
     }
-    keyboard_.evaluate(state_, hud_);
+    evaluateCombinedKeybed();
     publishState();
+}
+
+void KeyboardEngine::toggleKeyHoldFromMidi() noexcept {
+    if (holdActive_) {
+        clearKeyHold();
+    } else {
+        holdActive_ = true;
+        repressBlackMask_ = 0u;
+        repressWhiteMask_ = 0u;
+        for (size_t k = 0u; k < kNumTopMacroKeys; ++k) {
+            const uint16_t bit = static_cast<uint16_t>(1u << k);
+            if (isBlackHeld(k) && (shiftSwallowedBlackMask_ & bit) == 0u) {
+                latchedBlackMask_ |= bit;
+                latchedBlackPressureQ16_[k] = blackPressureQ16_[k];
+            }
+        }
+        for (size_t w = 0u; w < kMuteWhiteKeyBase; ++w) {
+            const uint16_t bit = static_cast<uint16_t>(1u << w);
+            if (isWhiteHeld(w) && (shiftSwallowedWhiteMask_ & bit) == 0u) {
+                latchedWhiteMask_ |= bit;
+                latchedWhitePressureQ16_[w] = whitePressureQ16_[w];
+            }
+        }
+    }
+    holdToggledEvent_ = true;
+}
+
+void KeyboardEngine::setMidiMuteGate(uint8_t voiceIdx, bool pressed) noexcept {
+    if (voiceIdx >= kNumOscillators) {
+        return;
+    }
+    const uint8_t bit = static_cast<uint8_t>(1u << voiceIdx);
+    const bool wasHeld = ((midiMuteHeldMask_ & bit) != 0u);
+    if (pressed) {
+        midiMuteHeldMask_ |= bit;
+        if (!wasHeld) {
+            midiMuteSeq_[voiceIdx] = nextPressSeq();
+            onConsoleSoloMuteKeyPress(false, static_cast<uint8_t>(kMuteWhiteKeyBase + voiceIdx), 0u,
+                                      config_, latch_);
+        }
+    } else {
+        midiMuteHeldMask_ &= static_cast<uint8_t>(~bit);
+        midiMuteSeq_[voiceIdx] = 0u;
+    }
+}
+
+void KeyboardEngine::setMidiSoloGate(uint8_t voiceIdx, bool pressed) noexcept {
+    if (voiceIdx >= kNumOscillators) {
+        return;
+    }
+    const uint8_t bit = static_cast<uint8_t>(1u << voiceIdx);
+    const bool wasHeld = ((midiSoloHeldMask_ & bit) != 0u);
+    if (pressed) {
+        if (!wasHeld) {
+            midiSoloSeq_[voiceIdx] = nextPressSeq();
+            const uint8_t activeSolos =
+                static_cast<uint8_t>(midiSoloHeldMask_ | (isShiftHeld() ? shiftSoloHeldMask_ : 0u));
+            onConsoleSoloMuteKeyPress(true, static_cast<uint8_t>(kMuteWhiteKeyBase + voiceIdx),
+                                      activeSolos, config_, latch_);
+        }
+        midiSoloHeldMask_ |= bit;
+    } else {
+        midiSoloHeldMask_ &= static_cast<uint8_t>(~bit);
+        midiSoloSeq_[voiceIdx] = 0u;
+    }
+}
+
+uint16_t KeyboardEngine::latestActiveLiveSeq() const noexcept {
+    uint16_t maxSeq = 0u;
+    for (size_t i = 0u; i < kNumTopMacroKeys; ++i) {
+        if (isBlackHeld(i) && (shiftSwallowedBlackMask_ & (1u << i)) == 0u &&
+            blackPressSeq_[i] > maxSeq) {
+            maxSeq = blackPressSeq_[i];
+        }
+        if (((midiBlackMask_ >> i) & 1u) != 0u && midiBlackSeq_[i] > maxSeq) {
+            maxSeq = midiBlackSeq_[i];
+        }
+    }
+    for (size_t w = 0u; w < kNumWhiteKeys; ++w) {
+        if (isWhiteHeld(w) && (shiftSwallowedWhiteMask_ & (1u << w)) == 0u &&
+            whitePressSeq_[w] > maxSeq) {
+            maxSeq = whitePressSeq_[w];
+        }
+        if (w < kMuteWhiteKeyBase && ((midiWhiteMask_ >> w) & 1u) != 0u &&
+            midiWhiteSeq_[w] > maxSeq) {
+            maxSeq = midiWhiteSeq_[w];
+        }
+    }
+    for (size_t v = 0u; v < kNumOscillators; ++v) {
+        if (((midiMuteHeldMask_ >> v) & 1u) != 0u && midiMuteSeq_[v] > maxSeq) {
+            maxSeq = midiMuteSeq_[v];
+        }
+        if (((midiSoloHeldMask_ >> v) & 1u) != 0u && midiSoloSeq_[v] > maxSeq) {
+            maxSeq = midiSoloSeq_[v];
+        }
+    }
+    return maxSeq;
+}
+
+bool KeyboardEngine::hasActiveEffectivePads() const noexcept {
+    EffectiveInputBufs eff{};
+    buildEffectiveInput(eff);
+    return (eff.blackMask | eff.whiteMask) != 0u;
 }
 
 } // namespace ruido

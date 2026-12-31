@@ -24,7 +24,7 @@ class alignas(64) VoiceFilterCoProcessor {
   public:
     using Frame4x = std::array<float, kOversampleFactor>;
     using VoiceSpanBuffer = std::array<std::array<Frame4x, kMaxFilterSpanFrames>, kNumOscillators>;
-    static constexpr size_t kMaxDelegatedVoices = 3u;
+    static constexpr size_t kMaxDelegatedVoices = 4u;
     static constexpr uint8_t kSplitHpOnlyFlag = 0x04u;
 
     VoiceFilterCoProcessor() noexcept {}
@@ -45,13 +45,13 @@ class alignas(64) VoiceFilterCoProcessor {
         joinPending_ = false;
         pendingCount_ = 0u;
         pendingFrames_ = 0u;
-        pendingVoices_ = {0u, 0u, 0u};
+        pendingVoices_ = {0u, 0u, 0u, 0u};
         spanSubPtr_ = nullptr;
         filtersPtr_ = nullptr;
         coeffsPtr_ = nullptr;
         numFrames_ = 0u;
         numDelegated_ = 0u;
-        delegatedVoices_ = {0u, 0u, 0u};
+        delegatedVoices_ = {0u, 0u, 0u, 0u};
         hwCacheFlushInvalidateRange(this, sizeof(*this));
     }
 
@@ -88,24 +88,12 @@ class alignas(64) VoiceFilterCoProcessor {
         return false;
     }
 
-    bool processBalanced4x(VoiceSpanBuffer& spanSub, size_t numFrames,
-                           std::array<Ms20DualFilter, kNumOscillators>& filters,
-                           const std::array<Ms20DualFilter::Coeffs, kNumOscillators>& coeffs,
-                           uint8_t activeVoiceMask = 0x0Fu) noexcept {
-        if (!beginBalanced4x(spanSub, numFrames, filters, coeffs, activeVoiceMask)) {
-            return false;
-        }
-        finishBalanced4x(spanSub, filters, coeffs);
-        return true;
-    }
-
-    // Split-phase variant: publishes 1..3 single-voice Dekker slots for Core 0 (`0 -> 1 -> 2`) and
-    // filters 1 nonlinear voice + any linear voices locally on Core 1 while Core 0 claims.
+    // Split-phase variant: publishes 1..4 single-voice Dekker slots for Core 0 (`0 -> 1 -> 2 -> 3`)
+    // and filters remaining stages locally on Core 1 while Core 0 claims (`5+3`, `6+2`, or `7+1`).
     bool beginBalanced4x(VoiceSpanBuffer& spanSub, size_t numFrames,
                          std::array<Ms20DualFilter, kNumOscillators>& filters,
                          const std::array<Ms20DualFilter::Coeffs, kNumOscillators>& coeffs,
-                         uint8_t activeVoiceMask = 0x0Fu,
-                         bool heavyCore1PreFilter = false) noexcept {
+                         uint8_t activeVoiceMask = 0x0Fu, uint8_t c1LoadTier = 0u) noexcept {
         joinPending_ = false;
         if (numFrames == 0u || numFrames > kMaxFilterSpanFrames) {
             return false;
@@ -173,31 +161,63 @@ class alignas(64) VoiceFilterCoProcessor {
         //  - <= 5 stages: Core 0 gets `nlCount - 1` voices (<= 4 stages), Core 1 gets 1 voice.
         const uint8_t totalNlStages = static_cast<uint8_t>(2u * dualCount + singleCount);
         uint8_t c0Count = static_cast<uint8_t>(nlCount - 1u);
-        std::array<uint8_t, kMaxDelegatedVoices> c0Voices{0u, 0u, 0u};
+        std::array<uint8_t, kMaxDelegatedVoices> c0Voices{0u, 0u, 0u, 0u};
         std::array<uint8_t, kNumOscillators> c1FullVoices{};
         uint8_t c1FullCount = 0u;
 
-        (void)heavyCore1PreFilter;
         if (totalNlStages >= 8u && nlCount == 4u) {
-            c0Count = 3u;
-            // Put `v2(HP-only)` in slot 0 FIRST so Core 0 finishes `v2.HPF` at ~17% of the span,
-            // allowing Core 1 to execute `v2.LPF` in parallel with Core 0's `v1(HP+LP)` tail!
-            c0Voices[0] = static_cast<uint8_t>(nlVoices[2] | kSplitHpOnlyFlag);
-            c0Voices[1] = nlVoices[0];
-            c0Voices[2] = nlVoices[1];
-            c1FullVoices[c1FullCount++] = nlVoices[3];
+            if (c1LoadTier >= 2u) {
+                // `7 + 1`: `v3(HP-only)` in slot 0 finishes first on Core 0 so Core 1 only executes
+                // `v3.LPF` (`1` stage) during join while Core 0 handles `v0 + v1 + v2` (`7`
+                // stages).
+                c0Count = 4u;
+                c0Voices[0] = static_cast<uint8_t>(nlVoices[3] | kSplitHpOnlyFlag);
+                c0Voices[1] = nlVoices[0];
+                c0Voices[2] = nlVoices[1];
+                c0Voices[3] = nlVoices[2];
+            } else if (c1LoadTier == 1u) {
+                // `6 + 2`: `3` full voices (`6` stages) on Core 0, `1` full voice (`2` stages) on
+                // C1.
+                c0Count = 3u;
+                c0Voices[0] = nlVoices[0];
+                c0Voices[1] = nlVoices[1];
+                c0Voices[2] = nlVoices[2];
+                c1FullVoices[c1FullCount++] = nlVoices[3];
+            } else {
+                // `5 + 3`: `v2(HP-only)` in slot 0 + `v0 + v1` (`5` stages) on Core 0, `v3` +
+                // `v2.LPF`
+                // (`3` stages) on Core 1 for maximum Core 0 LCD frame rate.
+                c0Count = 3u;
+                c0Voices[0] = static_cast<uint8_t>(nlVoices[2] | kSplitHpOnlyFlag);
+                c0Voices[1] = nlVoices[0];
+                c0Voices[2] = nlVoices[1];
+                c1FullVoices[c1FullCount++] = nlVoices[3];
+            }
         } else if (totalNlStages == 7u && nlCount == 4u) {
             c0Count = 3u;
             c0Voices[0] = nlVoices[0];
             c0Voices[1] = nlVoices[1];
-            c0Voices[2] = nlVoices[3]; // single-NL voice (1 stage -> 5 stages on C0)
-            c1FullVoices[c1FullCount++] = nlVoices[2]; // dual-NL voice (2 stages on C1)
+            if (c1LoadTier >= 2u) {
+                c0Voices[2] = nlVoices[2];                 // 3 dual voices (6 stages on C0)
+                c1FullVoices[c1FullCount++] = nlVoices[3]; // 1 single-NL voice (1 stage on C1)
+            } else {
+                c0Voices[2] = nlVoices[3];                 // single-NL voice (5 stages on C0)
+                c1FullVoices[c1FullCount++] = nlVoices[2]; // dual-NL voice (2 stages on C1)
+            }
         } else if (totalNlStages == 6u && nlCount >= 3u) {
-            c0Count = 2u;
-            c0Voices[0] = nlVoices[0];
-            c0Voices[1] = nlVoices[1];
-            for (uint8_t i = 2u; i < nlCount; ++i) {
-                c1FullVoices[c1FullCount++] = nlVoices[i];
+            if (c1LoadTier >= 2u && nlCount == 4u) {
+                c0Count = 3u;
+                c0Voices[0] = nlVoices[0];
+                c0Voices[1] = nlVoices[1];
+                c0Voices[2] = nlVoices[2];
+                c1FullVoices[c1FullCount++] = nlVoices[3];
+            } else {
+                c0Count = 2u;
+                c0Voices[0] = nlVoices[0];
+                c0Voices[1] = nlVoices[1];
+                for (uint8_t i = 2u; i < nlCount; ++i) {
+                    c1FullVoices[c1FullCount++] = nlVoices[i];
+                }
             }
         } else {
             for (uint8_t d = 0u; d < c0Count; ++d) {
@@ -363,7 +383,7 @@ class alignas(64) VoiceFilterCoProcessor {
         const size_t safeCount =
             (c0Count <= kMaxDelegatedVoices) ? static_cast<size_t>(c0Count) : kMaxDelegatedVoices;
         const uint32_t seq = lastSubmittedSeq_;
-        std::array<bool, kMaxDelegatedVoices> c0Owned{false, false, false};
+        std::array<bool, kMaxDelegatedVoices> c0Owned{false, false, false, false};
 
         // Pass 1 (reverse order `safeCount - 1 -> 0`): reclaim unclaimed voices ONE AT A TIME and
         // execute them immediately on Core 1 so Core 0 can keep stealing lower slots in parallel
@@ -429,7 +449,7 @@ class alignas(64) VoiceFilterCoProcessor {
     std::array<std::atomic<uint32_t>, kMaxDelegatedVoices> claimed_{};
     std::array<std::atomic<uint32_t>, kMaxDelegatedVoices> done_{};
     std::atomic<uint32_t> assistedSpans_{0u};
-    std::array<uint32_t, kMaxDelegatedVoices> lastHandled_{0u, 0u, 0u};
+    std::array<uint32_t, kMaxDelegatedVoices> lastHandled_{0u, 0u, 0u, 0u};
 
     // Group 1: Written EXCLUSIVELY by Core 1 (shared atomics in [0..31] = single 32 B cache line)
     alignas(64) std::array<std::atomic<uint32_t>, kMaxDelegatedVoices> c1Reclaimed_{};
@@ -437,7 +457,7 @@ class alignas(64) VoiceFilterCoProcessor {
     uint32_t lastSubmittedSeq_ = 0u;
     uint32_t c1HelperTimedOut_ = 0u;
     size_t pendingFrames_ = 0u;
-    std::array<uint8_t, kMaxDelegatedVoices> pendingVoices_{0u, 0u, 0u};
+    std::array<uint8_t, kMaxDelegatedVoices> pendingVoices_{0u, 0u, 0u, 0u};
     uint8_t pendingCount_ = 0u;
     bool joinPending_ = false;
 
@@ -447,7 +467,7 @@ class alignas(64) VoiceFilterCoProcessor {
     const Ms20DualFilter::Coeffs* coeffsPtr_ = nullptr;
     size_t numFrames_ = 0u;
     uint8_t numDelegated_ = 0u;
-    std::array<uint8_t, kMaxDelegatedVoices> delegatedVoices_{0u, 0u, 0u};
+    std::array<uint8_t, kMaxDelegatedVoices> delegatedVoices_{0u, 0u, 0u, 0u};
 };
 
 } // namespace ruido

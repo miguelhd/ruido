@@ -1,5 +1,5 @@
 {
-  "what": "Ruido is a 4-oscillator drone and noise synth with coupled voices, dual resonant filters, 8 LFOs, scene morphing, and pressure-sensitive keybed effects. Built as a dry stereo source for FX pedals and modular rigs, with TRS/USB MIDI input, a 20-key pressure looper, and a random patch generator.",
+  "what": "Ruido is a 4-oscillator drone and noise instrument with overdrive, dual resonant filters, 8 LFOs, and pressure-sensitive keybed effects. Built as a dry stereo source for live performance, FX pedals, and modular rigs, with USB audio, external MIDI, a pressure looper, and a random patch generator.",
   "author": "Miguel Hernández Domenech",
   "kinds": ["synth", "drone", "other"],
   "cheat": "https://noisexrecords.com/ruido",

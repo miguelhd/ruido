@@ -4,11 +4,11 @@
 #include "core/DspMath.h"
 #include "core/LfoMath.h"
 #include "core/Parameters.h"
-#include "ui/FontSansAA.h"
 #include "ui/GraphStyle.h"
 #include "ui/MonoCanvas.h"
 #include "ui/ScopeTraceEngine.h"
 #include "ui/ScopeTraceMath.h"
+#include "ui/TypographyStyle.h"
 
 #include <array>
 #include <cstddef>
@@ -377,25 +377,28 @@ renderCouplingStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf, uint1
     static constexpr const char* kOscLabels[kNumOscillators] = {"OSC 1", "OSC 2", "OSC 3", "OSC 4"};
     std::array<float, kNumOscillators> actW{};
     for (size_t v = 0u; v < kNumOscillators; ++v) {
-        actW[v] = clampf(capAct[v] * (1.0f - 0.85f * muteDim[v]), 0.0f, 1.0f);
+        actW[v] = clampf(capAct[v] * (1.0f - kGraphVoiceMuteDimScale * muteDim[v]), 0.0f, 1.0f);
     }
 
     // 1. Subtle industrial reference horizons & left-column labels (PWR, OSC 1..4)
     cv.drawHorizontalFilament(static_cast<float>(kCplTrackX0), static_cast<float>(kCplTrackX1),
-                              kCplPwrBotY, 20.0f, 0.48f, false);
+                              kCplPwrBotY, kGraphRefLinePeakLum, kGraphRefLineHalfSigma, false);
     if (ch > 0.01f) {
         cv.drawHorizontalFilament(static_cast<float>(kCplTrackX0), static_cast<float>(kCplTrackX1),
-                                  kCplPwrTopY, 18.0f * ch, 0.45f, false);
+                                  kCplPwrTopY, kGraphRefLinePeakLum * ch, kGraphRefLineHalfSigma,
+                                  false);
     }
-    cv.drawSans(kFontSansSmall, 10, 41, "PWR", 122u, 0);
+    cv.drawSans(kTypoLabelFont, 10, 41, "PWR", kTypoFooterLum, 0);
 
     for (size_t v = 0u; v < kNumOscillators; ++v) {
         const float laneBot =
             kCplLaneTop0 + static_cast<float>(v) * kCplLaneStride + kCplLaneHeight;
         cv.drawHorizontalFilament(static_cast<float>(kCplTrackX0), static_cast<float>(kCplTrackX1),
-                                  laneBot, 22.0f, 0.48f, false);
-        const auto lblLum = static_cast<uint8_t>(68.0f + 56.0f * actW[v] + 0.5f);
-        cv.drawSans(kFontSansSmall, 10, static_cast<int>(laneBot) - 11, kOscLabels[v], lblLum, 0);
+                                  laneBot, kGraphRefLinePeakLum, kGraphRefLineHalfSigma, false);
+        const auto lblLum = static_cast<uint8_t>(
+            static_cast<float>(kTypoMutedFloorLum) +
+            static_cast<float>(kTypoFooterLum - kTypoMutedFloorLum) * actW[v] + 0.5f);
+        cv.drawSans(kTypoLabelFont, 10, static_cast<int>(laneBot) - 11, kOscLabels[v], lblLum, 0);
     }
 
     const auto evalPwrY = [&](size_t colIdx) noexcept -> float {
@@ -446,21 +449,25 @@ renderCouplingStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf, uint1
             const float yBotSync =
                 kCplLaneTop0 + static_cast<float>((nSynced >= 2u) ? maxV : 3u) * kCplLaneStride +
                 kCplLaneHeight;
-            const float syncLum = (nSynced >= 2u) ? (22.0f + 16.0f * shareAmt + 26.0f * ch)
-                                                  : (14.0f + 12.0f * shareAmt);
+            const float syncLum = (nSynced >= 2u)
+                                      ? (kGraphGuideSlitLum + 16.0f * shareAmt + 26.0f * ch)
+                                      : (14.0f + 12.0f * shareAmt);
             cv.drawVerticalSlit(xF, yRail + 1.0f, yBotSync, syncLum);
         }
     }
 
-    // 3. Linear-photon CRT phosphor glow + sub-pixel anti-aliased spines
+    // 3. Unified matte-veil gradient fills (`lumBuf`) + sub-pixel anti-aliased spines
+    // (`linScratch`)
     if (masterE > 0.004f && y1 > 36 && y0 <= 184) {
+        constexpr float kCouplingDecayRate = kGraphFillDecayRate * 1.95f;
         std::memset(linScratch, 0,
                     static_cast<size_t>(stripHeight) * kDisplayWidth * sizeof(uint16_t));
 
-        // (a) Top PWR rail soft downward glow + spine
+        // (a) Top PWR rail matte veil + spine
         if (y1 > static_cast<int>(kCplPwrTopY) - 3 && y0 <= static_cast<int>(kCplPwrBotY) + 3) {
+            const float pwrFillScale = kGraphFillFocusScale * masterE;
             for (size_t col = 0u; col < kCplCols; ++col) {
-                yieldCoProcEvery(coProcYield, col, 15u);
+                yieldCoProcEvery(coProcYield, col, 31u);
                 const int x = kCplTrackX0 + static_cast<int>(col);
                 const float wGap = pwrGapWeight(x);
                 if (wGap <= 0.02f) {
@@ -474,29 +481,30 @@ renderCouplingStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf, uint1
                 if (pyStart < y0) {
                     pyStart = y0;
                 }
-                int pyEnd = static_cast<int>(kCplPwrBotY);
+                int pyEnd = static_cast<int>(kCplPwrBotY) - 1;
                 if (pyEnd > y1 - 1) {
                     pyEnd = y1 - 1;
                 }
                 for (int py = pyStart; py <= pyEnd; ++py) {
-                    const float dy = static_cast<float>(py) - yMid;
+                    const float pyF = static_cast<float>(py);
+                    const float dy = pyF - yMid;
                     if (dy >= 0.0f) {
-                        const float glowE = 82.0f * fastExpNeg(dy * 0.16f) * wGap * masterE;
-                        if (glowE >= 1.0f) {
-                            uint16_t& cell =
-                                linScratch[static_cast<size_t>(py - y0) * kDisplayWidth +
-                                           static_cast<size_t>(x)];
-                            const uint32_t next =
-                                static_cast<uint32_t>(cell) + static_cast<uint32_t>(glowE + 0.5f);
-                            cell = static_cast<uint16_t>((next > 4095u) ? 4095u : next);
-                        }
+                        const float subCov = clampf((pyF + 0.5f) - yMid, 0.0f, 1.0f);
+                        const float rawA =
+                            (kGraphFillBaseAlpha +
+                             kGraphFillCrestAmp * evalGraphFillDecay(dy, kCouplingDecayRate)) *
+                            subCov * wGap * pwrFillScale;
+                        blendGraphFillPixel(lumBuf[static_cast<size_t>(py - y0) * kDisplayWidth +
+                                                   static_cast<size_t>(x)],
+                                            rawA);
                     }
                 }
-                splatPhotonSegment(x, yA, yB, 0.72f * wGap * masterE, 0.60f, y0, y1, linScratch);
+                splatPhotonSegment(x, yA, yB, 1.16f * kGraphVoiceSpineRestWeight * wGap * masterE,
+                                   kGraphSpineMinDwell, y0, y1, linScratch);
             }
         }
 
-        // (b) 4 Oscillator Charge-and-Fire Ramp Lanes with sub-pixel wrap distribution
+        // (b) 4 Oscillator Charge-and-Fire Ramp Lanes with unified matte veil & sub-pixel wraps
         for (size_t v = 0u; v < kNumOscillators; ++v) {
             const float act = actW[v];
             if (act <= 0.02f) {
@@ -508,8 +516,11 @@ renderCouplingStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf, uint1
                 continue;
             }
 
-            const float baseGlowE = ((v == 0u) ? 68.0f : 52.0f) * (0.45f + 0.55f * act) * masterE;
-            const float spineWgt = ((v == 0u) ? 0.64f : 0.48f) * (0.45f + 0.55f * act) * masterE;
+            const float laneFillScale = ((v == 0u) ? 0.92f : 0.76f) * kGraphFillFocusScale *
+                                        (0.45f + 0.55f * act) * masterE;
+            const float laneBaseSpine =
+                (v == 0u) ? kGraphVoiceSpineRestWeight : (0.78f * kGraphVoiceSpineRestWeight);
+            const float spineWgt = laneBaseSpine * (0.45f + 0.55f * act) * masterE;
             const float dropWgt = spineWgt * 0.78f;
 
             for (size_t col = 0u; col < kCplCols; ++col) {
@@ -527,39 +538,40 @@ renderCouplingStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf, uint1
                 if (pyStart < y0) {
                     pyStart = y0;
                 }
-                int pyEnd = static_cast<int>(laneBot);
+                int pyEnd = static_cast<int>(laneBot) - 1;
                 if (pyEnd > y1 - 1) {
                     pyEnd = y1 - 1;
                 }
                 for (int py = pyStart; py <= pyEnd; ++py) {
-                    const float dy = static_cast<float>(py) - yGlowTop;
+                    const float pyF = static_cast<float>(py);
+                    const float dy = pyF - yGlowTop;
                     if (dy >= 0.0f) {
-                        const float glowE = baseGlowE * fastExpNeg(dy * 0.20f);
-                        if (glowE >= 1.0f) {
-                            uint16_t& cell =
-                                linScratch[static_cast<size_t>(py - y0) * kDisplayWidth +
-                                           static_cast<size_t>(x)];
-                            const uint32_t next =
-                                static_cast<uint32_t>(cell) + static_cast<uint32_t>(glowE + 0.5f);
-                            cell = static_cast<uint16_t>((next > 4095u) ? 4095u : next);
-                        }
+                        const float subCov = clampf((pyF + 0.5f) - yGlowTop, 0.0f, 1.0f);
+                        const float rawA =
+                            (kGraphFillBaseAlpha +
+                             kGraphFillCrestAmp * evalGraphFillDecay(dy, kCouplingDecayRate)) *
+                            subCov * laneFillScale;
+                        blendGraphFillPixel(lumBuf[static_cast<size_t>(py - y0) * kDisplayWidth +
+                                                   static_cast<size_t>(x)],
+                                            rawA);
                     }
                 }
 
                 if (wp == 0u) {
-                    splatPhotonSegment(x, yA, yB, spineWgt, 0.58f, y0, y1, linScratch);
+                    splatPhotonSegment(x, yA, yB, spineWgt, kGraphSpineMinDwell, y0, y1,
+                                       linScratch);
                 } else {
                     float uWrap = 0.5f;
                     float peak01 = 1.0f;
                     unpackCouplingWrap(wp, uWrap, peak01);
                     const float yPeak = laneBot - (peak01 * act) * kCplLaneHeight;
                     if (1.0f - uWrap > 0.02f) {
-                        splatPhotonSegment(x, yPeak, yB, dropWgt * (1.0f - uWrap), 0.58f, y0, y1,
-                                           linScratch);
+                        splatPhotonSegment(x, yPeak, yB, dropWgt * (1.0f - uWrap),
+                                           kGraphSpineMinDwell, y0, y1, linScratch);
                     }
                     if (uWrap > 0.02f && x + 1 < kCplTrackX1) {
-                        splatPhotonSegment(x + 1, yPeak, yB, dropWgt * uWrap, 0.58f, y0, y1,
-                                           linScratch);
+                        splatPhotonSegment(x + 1, yPeak, yB, dropWgt * uWrap, kGraphSpineMinDwell,
+                                           y0, y1, linScratch);
                     }
                 }
             }

@@ -1,0 +1,1529 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <title>MIDI Hardware Diagnostic Bench | Ruido Dev Tools</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080808;
+      --panel: #121212;
+      --panel-2: #181818;
+      --border: #282828;
+      --text: #ededed;
+      --muted: #8f8f8f;
+      --ok: #3ad07a;
+      --warn: #f5a623;
+      --bad: #ff5555;
+      --accent: #63b3ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px 22px 36px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Helvetica Neue", Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+    .wrap {
+      width: min(1160px, 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 1.08rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+    .sub {
+      color: var(--muted);
+      font-weight: 400;
+      font-size: 0.86rem;
+      margin-left: 8px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    select, button, .pill {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid #383838;
+      background: var(--panel);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    button { cursor: pointer; }
+    button:hover, select:hover { border-color: #777; }
+    button[data-active="true"] {
+      background: #1d2d3e;
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .card-label {
+      font-size: 0.70rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .big-val {
+      font-size: 1.35rem;
+      font-weight: 600;
+      line-height: 1.15;
+    }
+    .card-note {
+      margin-top: 4px;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .bad { color: var(--bad); }
+
+    /* Piano Keybed Map (C2=36 .. C7=96, with KeyStep F3=53..C6=84 highlighted) */
+    .keybed-wrap {
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .piano {
+      position: relative;
+      height: 138px;
+      min-width: 980px;
+      user-select: none;
+      margin-top: 6px;
+    }
+    .wkey, .bkey {
+      position: absolute;
+      top: 0;
+      border-radius: 0 0 6px 6px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      padding-bottom: 5px;
+      font-size: 0.62rem;
+      overflow: hidden;
+    }
+    .wkey {
+      height: 134px;
+      background: #232323;
+      border: 1px solid #3a3a3a;
+      color: #9e9e9e;
+      z-index: 1;
+    }
+    .wkey.keystep-zone {
+      background: #2c2c2c;
+      border-color: #4c4c4c;
+    }
+    .bkey {
+      height: 84px;
+      background: #0d0d0d;
+      border: 1px solid #363636;
+      color: #888;
+      z-index: 2;
+    }
+    .bkey.keystep-zone {
+      background: #141414;
+      border-color: #525252;
+    }
+    .wkey.tested { border-bottom: 3px solid var(--ok); }
+    .bkey.tested { border-bottom: 3px solid var(--ok); }
+    .wkey.held, .bkey.held {
+      background: #1d4a7a !important;
+      border-color: #8ac6ff !important;
+      color: #fff !important;
+    }
+    .wkey.anomaly, .bkey.anomaly {
+      border-bottom: 3px solid var(--warn) !important;
+    }
+    .vel-fill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(99, 179, 255, 0.28);
+      pointer-events: none;
+    }
+    .key-vel {
+      position: relative;
+      font-weight: 700;
+      color: #fff;
+      font-size: 0.64rem;
+    }
+    .key-name {
+      position: relative;
+      font-size: 0.58rem;
+      opacity: 0.78;
+    }
+
+    /* Recent Velocity Consistency Strip */
+    .vel-history {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 68px;
+      margin-top: 10px;
+      padding: 6px 8px;
+      background: #0c0c0c;
+      border: 1px solid #222;
+      border-radius: 8px;
+    }
+    .vel-bar-col {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 2px;
+      min-width: 0;
+    }
+    .vel-bar {
+      width: 100%;
+      border-radius: 3px 3px 0 0;
+      background: var(--accent);
+      min-height: 2px;
+    }
+    .vel-bar.low { background: var(--warn); }
+    .vel-bar.spike { background: var(--bad); }
+    .vel-bar-lbl {
+      font-size: 0.56rem;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    /* Continuous Strips & CC Grid */
+    .meters-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+    }
+    .meter-track {
+      height: 8px;
+      background: #0a0a0a;
+      border: 1px solid #262626;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 8px;
+      position: relative;
+    }
+    .meter-fill {
+      height: 100%;
+      background: var(--accent);
+      width: 0%;
+    }
+    .cc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .cc-tile {
+      background: var(--panel-2);
+      border: 1px solid #2a2a2a;
+      border-radius: 9px;
+      padding: 8px 10px;
+    }
+    .cc-tile.active {
+      border-color: var(--accent);
+    }
+    .cc-tile.jitter {
+      border-color: var(--warn);
+    }
+    .cc-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+    .cc-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.66rem;
+      color: var(--muted);
+      margin-top: 5px;
+    }
+
+    /* Raw Event Log */
+    .log-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      font-size: 0.73rem;
+      background: #0a0a0a;
+      border: 1px solid #222;
+      border-radius: 8px;
+      height: 210px;
+      overflow-y: auto;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .log-row {
+      display: grid;
+      grid-template-columns: 74px 130px 72px 115px 1fr;
+      gap: 8px;
+      padding: 2px 0;
+      border-bottom: 1px solid #151515;
+    }
+    .log-row.flag { color: var(--warn); }
+    .empty-hint {
+      color: var(--muted);
+      font-size: 0.80rem;
+      padding: 8px 0;
+    }
+    .flash-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .btn-primary {
+      background: #173625;
+      border-color: var(--ok);
+      color: #eafff2;
+      font-weight: 600;
+    }
+    .btn-primary:hover {
+      border-color: #7bf0aa;
+      background: #1f4731;
+    }
+    .dl-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .dl-btn {
+      height: 26px;
+      padding: 0 10px;
+      font-size: 0.71rem;
+      color: #cfcfcf;
+      background: var(--panel-2);
+      border-color: #303030;
+      text-decoration: none;
+    }
+    a.pill-link {
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div>
+        <h1>MIDI HARDWARE TESTER <span class="sub">Raw WebMIDI Mechanical &amp; Contact Diagnostic (Zero Synth Filtering)</span></h1>
+      </div>
+      <div class="controls">
+        <a href="./" class="pill pill-link" title="Open Ruido Web Simulator">← Ruido Synth</a>
+        <span id="conn-pill" class="pill">Scanning WebMIDI…</span>
+        <select id="device-filter" title="Filter by MIDI Input Device">
+          <option value="all">All MIDI Inputs</option>
+        </select>
+        <button type="button" id="tone-btn" data-active="false">Test Beep: Off</button>
+        <button type="button" id="pause-btn" data-active="false">Pause Log</button>
+        <button type="button" id="reset-btn">Reset Stats &amp; Checklist</button>
+      </div>
+    </header>
+
+    <!-- Universal MIDI Controller Preset Flasher & Downloads -->
+    <section class="card">
+      <div class="card-label">
+        <span>Ruido Universal Controller Preset Loader &amp; Downloads (.syx · .mfs · .nktrl2_data)</span>
+        <span id="sysex-status" class="ok">Ready — Select controller &amp; click Flash or Download</span>
+      </div>
+      <div class="flash-bar">
+        <select id="tpl-preset" title="Select Controller Preset">
+          <optgroup label="Novation Controllers">
+            <option value="lc-mk1">Novation Launch Control (Original MK1) — Slots 1–4 (Sound Design + Circuit + Rhythm)</option>
+            <option value="lcxl">Novation Launch Control XL (MK1 / MK2) — Slots 1–4 (Voice/Filter · LFO/Space · Circuit · Rhythm)</option>
+            <option value="lpx">Novation Launchpad X — Slot 1: CH 16 8×8 RGB Pressure Grid</option>
+            <option value="lpx-console">Novation Launchpad X — Slot 2: 24-Btn Console + 5 Touch Faders</option>
+            <option value="lpx-faders">Novation Launchpad X — Slot 3: 8 Vertical RGB Touch Faders</option>
+            <option value="lpm">Novation Launchpad Mini MK3 — Slot 1: 8 Vertical Filter Touch Faders (LPF + RES)</option>
+            <option value="lpm-console">Novation Launchpad Mini MK3 — Slot 2: 24-Btn Console + 5 Touch Faders</option>
+            <option value="lpm-faders">Novation Launchpad Mini MK3 — Slot 3: 8 Vertical RGB Touch Faders</option>
+            <option value="lkm">Novation Launchkey Mini MK3 — Custom Pots (CH 1) + 16 Console Pads (CH 16)</option>
+          </optgroup>
+          <optgroup label="DJ TechTools · Korg Desktop Controllers">
+            <option value="mft">DJ TechTools Midi Fighter Twister — Banks 1–4 (64 RGB Push-Encoders + CH 1 Console Switches)</option>
+            <option value="nkl2">Korg nanoKONTROL2 — 8 Strips + Transport (CH 1, Internal LEDs)</option>
+          </optgroup>
+        </select>
+        <select id="sysex-out-select" title="Target MIDI Output Port (populated once SysEx is enabled)">
+          <option value="auto">Auto-Detect Controller USB Output</option>
+        </select>
+        <button type="button" id="flash-sysex-btn" class="btn-primary">⚡ Flash Controller via WebMIDI SysEx</button>
+      </div>
+      <div class="card-note" id="sysex-hint">
+        On <b>Launch Control XL</b> / <b>Launch Control</b>: hold <b>User</b> (top-right) and press <b>1–4</b>. On <b>Midi Fighter Twister</b> / <b>Korg nanoKONTROL2</b>: flash directly via WebMIDI SysEx or import the native editor file below. Active template: <b id="active-tpl-badge">Unknown (switch template on hardware to detect)</b>
+      </div>
+      <div class="dl-links" id="dl-links"></div>
+    </section>
+
+    <!-- Top Mechanical Health Summary -->
+    <section class="grid-4">
+      <div class="card">
+        <div class="card-label"><span>Last Note &amp; Raw Velocity</span><span id="last-ch">—</span></div>
+        <div class="big-val" id="last-note-val">Press any key…</div>
+        <div class="card-note" id="last-note-stats">Walk keys evenly to compare raw 1–127 velocity</div>
+      </div>
+      <div class="card">
+        <div class="card-label"><span>KeyStep F2–C5 Checklist</span><span id="tested-total">0 total</span></div>
+        <div class="big-val" id="keystep-progress">0 / 32 keys</div>
+        <div class="card-note" id="held-notes-readout">Held now: None</div>
+      </div>
+      <div class="card">
+        <div class="card-label"><span>Key Contact Anomalies</span><span>&lt;18 ms / Vel 1·127</span></div>
+        <div class="big-val ok" id="key-anomaly-val">0 flags</div>
+        <div class="card-note" id="key-anomaly-note">Checks switch bounce, stuck keys &amp; dirty contacts</div>
+      </div>
+      <div class="card">
+        <div class="card-label"><span>Knob Wiper &amp; Clock Health</span><span id="clock-bpm">No Clock</span></div>
+        <div class="big-val ok" id="cc-health-val">0 jitter flags</div>
+        <div class="card-note" id="cc-health-note">Sweep knobs 0 → 127 to verify full pot travel</div>
+      </div>
+    </section>
+
+    <!-- Visual Keybed Health & Velocity Consistency -->
+    <section class="card">
+      <div class="card-label">
+        <span>Keybed Contact &amp; Raw Velocity Map (C2–C7 · Lighter Zone = KeyStep 32 Keys F2–C5)</span>
+        <span>Green bottom edge = Tested · Number on key = Last Raw Velocity (1–127)</span>
+      </div>
+      <div class="keybed-wrap">
+        <div class="piano" id="piano"></div>
+      </div>
+      <div class="card-label" style="margin-top: 12px; margin-bottom: 0;">
+        <span>Last 36 Key Strikes — Raw Velocity Consistency (Amber &le; 15 very low · Red = 127 spike or &lt;18 ms bounce)</span>
+        <span id="session-vel-avg">Session Avg Velocity: —</span>
+      </div>
+      <div class="vel-history" id="vel-history"></div>
+    </section>
+
+    <!-- Expressive Sensors: Aftertouch, Pitch Bend, Mod, Sustain -->
+    <section class="meters-row">
+      <div class="card">
+        <div class="card-label"><span>Channel Aftertouch (0xD0)</span><span id="at-val">0 / 127</span></div>
+        <div class="meter-track"><div class="meter-fill" id="at-bar"></div></div>
+        <div class="card-note" id="at-range">Max seen: 0 (press into keybed after holding)</div>
+      </div>
+      <div class="card">
+        <div class="card-label"><span>Poly Aftertouch (0xA0)</span><span id="pat-val">0 / 127</span></div>
+        <div class="meter-track"><div class="meter-fill" id="pat-bar"></div></div>
+        <div class="card-note" id="pat-range">Last pad: —</div>
+      </div>
+      <div class="card">
+        <div class="card-label"><span>Pitch Bend (0xE0 Center=0)</span><span id="pb-val">0</span></div>
+        <div class="meter-track"><div class="meter-fill" id="pb-bar" style="width: 50%;"></div></div>
+        <div class="card-note" id="pb-range">Release strip/wheel: should return cleanly to 0</div>
+      </div>
+      <div class="card">
+        <div class="card-label"><span>Mod Strip (CC 1) &amp; Sustain</span><span id="mod-val">CC1: 0 · Ped: Off</span></div>
+        <div class="meter-track"><div class="meter-fill" id="mod-bar"></div></div>
+        <div class="card-note" id="pkt-stats">Packets: 0 · Multi-msg USB packets: 0</div>
+      </div>
+    </section>
+
+    <!-- Discovered Knobs / Faders / Pads (Launch Control etc.) -->
+    <section class="card">
+      <div class="card-label">
+        <span>Touched Knobs, Faders &amp; CC Pads (Auto-Discovered)</span>
+        <span>"0..127 OK" turns green once a knob reaches both mechanical ends</span>
+      </div>
+      <div id="cc-empty" class="empty-hint">Turn any knob or press any CC pad on your Launch Control / KeyStep to inspect pot range and wiper stability…</div>
+      <div class="cc-grid" id="cc-grid"></div>
+    </section>
+
+    <!-- Raw Timestamped MIDI Stream -->
+    <section class="card">
+      <div class="card-label">
+        <span>Raw USB-MIDI Byte Stream (Newest First)</span>
+        <span>Shows Δms between events &amp; raw packet byte count</span>
+      </div>
+      <div class="log-box" id="log-box"></div>
+    </section>
+  </div>
+
+  <script src="./midi-templates.js"></script>
+  <script>
+    function ruidoCcLabel(cc, ch = 1) {
+      if (ch === 16) {
+        if (cc >= 36 && cc <= 99 && !(cc >= 56 && cc <= 59)) return CH16_GRID_A_LABELS[cc - 36];
+        if (cc >= 102 && cc <= 105) return `LFO B${cc - 101}`;
+        if (cc >= 106 && cc <= 109) return `DEP B${cc - 105}`;
+        if (cc >= 110 && cc <= 113) return `SHP B${cc - 109}`;
+        if (cc >= 114 && cc <= 117) return `TGT B${cc - 113}`;
+        if (cc <= 3) return `MFT BANK ${cc + 1} (Ignored)`;
+      }
+      if (cc === 1) return 'MOD FORMANT';
+      if (cc === 3) return 'VIEW ▲';
+      if (cc === 9) return 'VIEW ▼';
+      if (cc >= 12 && cc <= 15) return `LEVEL ${cc - 11}`;
+      if (cc >= 16 && cc <= 19) return `NOTE ${cc - 15}`;
+      if (cc >= 20 && cc <= 23) return `FINE ${cc - 19}`;
+      if (cc >= 24 && cc <= 27) return `DUTY ${cc - 23}`;
+      if (cc >= 28 && cc <= 31) return `PAN ${cc - 27}`;
+      if (cc >= 33 && cc <= 36) return `DRIFT ${cc - 32}`;
+      if (cc === 37) return 'TRACK ◄';
+      if (cc >= 39 && cc <= 42) return `HPF ${cc - 38}`;
+      if (cc >= 43 && cc <= 46) return `HP RES ${cc - 42}`;
+      if (cc >= 47 && cc <= 50) return `LPF ${cc - 46}`;
+      if (cc >= 51 && cc <= 54) return `LP RES ${cc - 50}`;
+      if (cc >= 55 && cc <= 58) return `OCTAVE ${cc - 54}`;
+      if (cc === 59) return 'CLEAR MUTES';
+      if (cc === 60) return 'CLEAR SOLOS';
+      if (cc === 61) return 'LATCH';
+      if (cc === 62) return 'TAP BPM';
+      if (cc === 63) return 'PLAY/STOP';
+      if (cc === 64) return 'SUSTAIN';
+      if (cc === 70) return 'COUPLING';
+      if (cc === 71) return 'SCREAM';
+      if (cc === 72) return 'LPG TAIL';
+      if (cc === 73) return 'GLO HPF';
+      if (cc === 74) return 'GLO LPF';
+      if (cc >= 75 && cc <= 78) return `MUTE ${cc - 74}`;
+      if (cc >= 79 && cc <= 82) return `SOLO ${cc - 78}`;
+      if (cc >= 83 && cc <= 86) return `SCENE ${cc - 82}`;
+      if (cc === 87) return 'MORPH 360';
+      if (cc === 89) return 'REC KEY LOOP';
+      if (cc === 90) return 'SHIFT (HOLD)';
+      if (cc >= 102 && cc <= 105) return `LFO A${cc - 101}`;
+      if (cc >= 106 && cc <= 109) return `DEP A${cc - 105}`;
+      if (cc >= 110 && cc <= 113) return `SHP A${cc - 109}`;
+      if (cc >= 114 && cc <= 117) return `TGT A${cc - 113}`;
+      if (cc === 118) return 'TRACK ►';
+      if (cc === 119 || cc === 121) return 'CLEAR MACROS';
+      return '';
+    }
+    const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const BLACK_SEMI = new Set([1, 3, 6, 8, 10]);
+    const PIANO_MIN = 36; // C2
+    const PIANO_MAX = 96; // C7
+    const KEYSTEP_MIN = 41; // F2 (KeyStep 32 center octave bottom key)
+    const KEYSTEP_MAX = 72; // C5 (KeyStep 32 center octave top key)
+
+    function noteName(n) {
+      return `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
+    }
+    const CH16_GRID_A_LABELS = [
+      'PUMP', 'CHASE', 'SPEED', 'PLUCK', 'SHORT', 'SHUFFLE', 'PING-PONG', 'RHYTHM ROLL',
+      'DIVIDE 1', 'DIVIDE 2', 'DIVIDE 3', 'DIVIDE 4', 'EUCLID 1', 'EUCLID 2', 'EUCLID 3', 'EUCLID 4',
+      'STUTTER 1', 'STUTTER 2', 'STUTTER 3', 'STUTTER 4', 'SCENE 1', 'SCENE 2', 'SCENE 3', 'SCENE 4',
+      'FOLD 1', 'FOLD 2', 'FOLD 3', 'FOLD 4', 'CRUSH 1', 'CRUSH 2', 'CRUSH 3', 'CRUSH 4',
+      'DUTY 1', 'DUTY 2', 'DUTY 3', 'DUTY 4', 'DRIVE', 'STARVE', 'SUB-XOR', 'SCATTER',
+      'CROSS-PIN 1', 'CROSS-PIN 2', 'CROSS-PIN 3', 'CROSS-PIN 4', 'RING MOD', 'TURBO LFO', 'DETUNE', 'SPREAD',
+      'OCTAVE 1', 'OCTAVE 2', 'OCTAVE 3', 'OCTAVE 4', 'SUB OCT', 'RATIO LOCK', 'UNISON', 'HARD SYNC',
+      'FILTER 1', 'FILTER 2', 'FILTER 3', 'FILTER 4', 'LOW PASS', 'HIGH PASS', 'SCREAM', 'FEEDBACK',
+    ];
+    function ruidoCh16Label(n) {
+      if (n >= 12 && n <= 15) return `SCENE ${n - 11} (DIRECT)`;
+      if (n === 16) return 'CLEAR MUTES';
+      if (n === 17) return 'CLEAR SOLOS';
+      if (n === 18) return 'REC KEY LOOP';
+      if (n === 19) return 'SHIFT (HOLD)';
+      if (n === 20) return 'VIEW ▲';
+      if (n === 21) return 'VIEW ▼';
+      if (n === 22) return 'TRACK ◄';
+      if (n === 23) return 'TRACK ►';
+      if (n >= 24 && n <= 27) return `MUTE ${n - 23}`;
+      if (n >= 28 && n <= 31) return `SOLO ${n - 27}`;
+      if (n === 32) return 'LATCH';
+      if (n === 33) return 'TAP TEMPO';
+      if (n === 34) return 'PLAY/STOP';
+      if (n === 35) return 'CLEAR MACROS';
+      if (n >= 36 && n <= 99) return CH16_GRID_A_LABELS[n - 36];
+      return '';
+    }
+    function hex2(b) {
+      return b.toString(16).toUpperCase().padStart(2, '0');
+    }
+
+    // Build visual C2..C7 piano
+    const pianoEl = document.getElementById('piano');
+    const keyEls = new Map();
+    const whiteNotes = [];
+    for (let n = PIANO_MIN; n <= PIANO_MAX; n++) {
+      if (!BLACK_SEMI.has(n % 12)) whiteNotes.push(n);
+    }
+    const whiteW = 100 / whiteNotes.length;
+    let wIdx = 0;
+    const whitePos = new Map();
+    for (let n = PIANO_MIN; n <= PIANO_MAX; n++) {
+      if (!BLACK_SEMI.has(n % 12)) {
+        const el = document.createElement('div');
+        const inKs = n >= KEYSTEP_MIN && n <= KEYSTEP_MAX;
+        el.className = `wkey${inKs ? ' keystep-zone' : ''}`;
+        el.style.left = `${wIdx * whiteW}%`;
+        el.style.width = `${whiteW}%`;
+        el.innerHTML = `<div class="vel-fill"></div><span class="key-vel"></span><span class="key-name">${n % 12 === 0 || n === KEYSTEP_MIN ? noteName(n) : ''}</span>`;
+        pianoEl.appendChild(el);
+        keyEls.set(n, el);
+        whitePos.set(n, wIdx);
+        wIdx++;
+      }
+    }
+    for (let n = PIANO_MIN; n <= PIANO_MAX; n++) {
+      if (BLACK_SEMI.has(n % 12)) {
+        const prevWhite = whitePos.get(n - 1);
+        if (prevWhite === undefined) continue;
+        const el = document.createElement('div');
+        const inKs = n >= KEYSTEP_MIN && n <= KEYSTEP_MAX;
+        el.className = `bkey${inKs ? ' keystep-zone' : ''}`;
+        const bw = whiteW * 0.64;
+        el.style.left = `${(prevWhite + 1) * whiteW - bw * 0.5}%`;
+        el.style.width = `${bw}%`;
+        el.innerHTML = `<div class="vel-fill"></div><span class="key-vel"></span>`;
+        pianoEl.appendChild(el);
+        keyEls.set(n, el);
+      }
+    }
+
+    // Optional pure-sine WebAudio test beep (raw velocity -> gain, zero filtering)
+    let audioCtx = null;
+    let toneEnabled = false;
+    const activeOscs = new Map();
+
+    function playTestTone(note, vel) {
+      if (!toneEnabled) return;
+      if (!audioCtx) audioCtx = new AudioContext({ latencyHint: 'interactive' });
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      stopTestTone(note);
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = 440 * Math.pow(2, (note - 69) / 12);
+      const targetGain = 0.22 * (vel / 127);
+      gain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+      gain.gain.linearRampToValueAtTime(targetGain, audioCtx.currentTime + 0.004);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start();
+      activeOscs.set(note, { osc, gain });
+    }
+
+    function stopTestTone(note) {
+      const entry = activeOscs.get(note);
+      if (!entry || !audioCtx) return;
+      const now = audioCtx.currentTime;
+      entry.gain.gain.cancelScheduledValues(now);
+      entry.gain.gain.setValueAtTime(entry.gain.gain.value, now);
+      entry.gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+      entry.osc.stop(now + 0.035);
+      activeOscs.delete(note);
+    }
+
+    // Diagnostic state
+    const keyStats = new Map(); // note -> { count, minVel, maxVel, sumVel, lastOnMs, heldSinceMs, anomalies }
+    const heldNotes = new Map(); // "ch:note" -> { note, ch, vel, onMs }
+    const velHistory = []; // last 36 { note, vel, flag }
+    const ccStats = new Map(); // "ch:cc" -> { ch, cc, val, min, max, count, lastDir, revCount, lastMs, jitterCount, el }
+    let totalVelSum = 0;
+    let totalVelCount = 0;
+    let keyAnomalyCount = 0;
+    let ccJitterTotal = 0;
+    let totalPackets = 0;
+    let multiMsgPackets = 0;
+    let maxChAt = 0;
+    let lastMod1 = 0;
+    let sustainOn = false;
+    let logPaused = false;
+    let lastEventMs = -1;
+    let clockIntervals = [];
+    let lastClockMs = -1;
+
+    const logBox = document.getElementById('log-box');
+    const velHistoryEl = document.getElementById('vel-history');
+    const ccGridEl = document.getElementById('cc-grid');
+    const ccEmptyEl = document.getElementById('cc-empty');
+    const deviceSelect = document.getElementById('device-filter');
+
+    function renderHeldNotes() {
+      const el = document.getElementById('held-notes-readout');
+      if (heldNotes.size === 0) {
+        el.textContent = 'Held now: None (clean release)';
+        el.className = 'card-note';
+      } else {
+        const list = Array.from(heldNotes.values())
+          .map((h) => `${noteName(h.note)} (CH${h.ch}, v${h.vel})`)
+          .join(', ');
+        el.textContent = `Held now (${heldNotes.size}): ${list}`;
+        el.className = 'card-note ok';
+      }
+    }
+
+    function renderChecklist() {
+      let ksCount = 0;
+      for (let n = KEYSTEP_MIN; n <= KEYSTEP_MAX; n++) {
+        if (keyStats.has(n)) ksCount++;
+      }
+      document.getElementById('keystep-progress').textContent = `${ksCount} / 32 keys`;
+      document.getElementById('tested-total').textContent = `${keyStats.size} total`;
+    }
+
+    function renderVelHistory() {
+      velHistoryEl.innerHTML = '';
+      for (const item of velHistory) {
+        const col = document.createElement('div');
+        col.className = 'vel-bar-col';
+        const bar = document.createElement('div');
+        const pct = Math.max(4, Math.round((item.vel / 127) * 100));
+        bar.className = `vel-bar${item.flag === 'spike' ? ' spike' : item.vel <= 15 ? ' low' : ''}`;
+        bar.style.height = `${pct}%`;
+        bar.title = `${noteName(item.note)}: velocity ${item.vel}`;
+        const lbl = document.createElement('div');
+        lbl.className = 'vel-bar-lbl';
+        lbl.textContent = item.vel;
+        col.append(bar, lbl);
+        velHistoryEl.appendChild(col);
+      }
+      const avgEl = document.getElementById('session-vel-avg');
+      avgEl.textContent = totalVelCount > 0
+        ? `Session Avg Velocity: ${(totalVelSum / totalVelCount).toFixed(1)} (${totalVelCount} hits)`
+        : 'Session Avg Velocity: —';
+    }
+
+    function appendLog(devName, deltaMs, chText, hexText, desc, flagged = false) {
+      if (logPaused) return;
+      const row = document.createElement('div');
+      row.className = `log-row${flagged ? ' flag' : ''}`;
+      const dStr = deltaMs >= 0 ? `+${deltaMs.toFixed(1)}ms` : '0.0ms';
+      row.innerHTML = `<span>${dStr}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${devName}</span><span>${chText}</span><span>${hexText}</span><span>${desc}</span>`;
+      logBox.prepend(row);
+      while (logBox.childElementCount > 140) {
+        logBox.lastElementChild.remove();
+      }
+    }
+
+    function onNoteOn(devName, ch, note, vel, nowMs, hexText) {
+      let st = keyStats.get(note);
+      if (!st) {
+        st = { count: 0, minVel: vel, maxVel: vel, sumVel: 0, lastOnMs: -999, anomalies: 0 };
+        keyStats.set(note, st);
+      }
+      const sinceLastOn = nowMs - st.lastOnMs;
+      let flagReason = '';
+      if (sinceLastOn >= 0 && sinceLastOn < 18) {
+        flagReason = `BOUNCE (${sinceLastOn.toFixed(1)} ms double-trigger!)`;
+      } else if (totalVelCount >= 5) {
+        const avg = totalVelSum / totalVelCount;
+        if (vel === 127 && avg < 75) {
+          flagReason = 'VEL 127 SPIKE (check dual-switch contact)';
+        } else if (vel === 1 && avg > 25) {
+          flagReason = 'VEL 1 DROPOUT (check key contact)';
+        }
+      }
+
+      st.count++;
+      st.minVel = Math.min(st.minVel, vel);
+      st.maxVel = Math.max(st.maxVel, vel);
+      st.sumVel += vel;
+      st.lastOnMs = nowMs;
+
+      totalVelSum += vel;
+      totalVelCount++;
+      heldNotes.set(`${ch}:${note}`, { note, ch, vel, onMs: nowMs });
+      playTestTone(note, vel);
+
+      if (flagReason) {
+        st.anomalies++;
+        keyAnomalyCount++;
+        const anomEl = document.getElementById('key-anomaly-val');
+        anomEl.textContent = `${keyAnomalyCount} flag${keyAnomalyCount === 1 ? '' : 's'}`;
+        anomEl.className = 'big-val warn';
+        document.getElementById('key-anomaly-note').textContent = `${noteName(note)}: ${flagReason}`;
+      }
+
+      const keyEl = keyEls.get(note);
+      if (keyEl) {
+        keyEl.classList.add('tested', 'held');
+        if (flagReason) keyEl.classList.add('anomaly');
+        keyEl.querySelector('.vel-fill').style.height = `${Math.round((vel / 127) * 100)}%`;
+        keyEl.querySelector('.key-vel').textContent = String(vel);
+      }
+
+      const ch16Lbl = ch === 16 ? ruidoCh16Label(note) : '';
+      document.getElementById('last-ch').textContent = `CH ${ch}`;
+      document.getElementById('last-note-val').textContent = `${noteName(note)} (#${note})${ch16Lbl ? ' · ' + ch16Lbl : ''} · Vel ${vel}`;
+      const avgKey = (st.sumVel / st.count).toFixed(0);
+      document.getElementById('last-note-stats').textContent =
+        `This key (${st.count}x): min ${st.minVel} · avg ${avgKey} · max ${st.maxVel}`;
+
+      velHistory.push({ note, vel, flag: flagReason ? 'spike' : '' });
+      if (velHistory.length > 36) velHistory.shift();
+
+      renderChecklist();
+      renderHeldNotes();
+      renderVelHistory();
+
+      const delta = lastEventMs >= 0 ? nowMs - lastEventMs : -1;
+      lastEventMs = nowMs;
+      appendLog(
+        devName,
+        delta,
+        `CH ${ch}`,
+        hexText,
+        `Note On  ${noteName(note).padEnd(3)} (#${note})${ch16Lbl ? ' [' + ch16Lbl + ']' : ''}  Vel=${vel}${flagReason ? '  ⚠ ' + flagReason : ''}`,
+        Boolean(flagReason)
+      );
+    }
+
+    function onNoteOff(devName, ch, note, relVel, nowMs, hexText) {
+      const k = `${ch}:${note}`;
+      const held = heldNotes.get(k);
+      const durMs = held ? nowMs - held.onMs : -1;
+      heldNotes.delete(k);
+      stopTestTone(note);
+
+      const keyEl = keyEls.get(note);
+      if (keyEl) keyEl.classList.remove('held');
+      renderHeldNotes();
+
+      const delta = lastEventMs >= 0 ? nowMs - lastEventMs : -1;
+      lastEventMs = nowMs;
+      appendLog(
+        devName,
+        delta,
+        `CH ${ch}`,
+        hexText,
+        `Note Off ${noteName(note).padEnd(3)} (#${note})  RelVel=${relVel}${durMs >= 0 ? `  (held ${durMs.toFixed(0)} ms)` : ''}`
+      );
+    }
+
+    function onControlChange(devName, ch, cc, val, nowMs, hexText) {
+      if (cc === 1) {
+        lastMod1 = val;
+        document.getElementById('mod-bar').style.width = `${(val / 127) * 100}%`;
+        document.getElementById('mod-val').textContent = `CC1: ${val} · Ped: ${sustainOn ? 'ON' : 'Off'}`;
+      } else if (cc === 64) {
+        sustainOn = val >= 64;
+        document.getElementById('mod-val').textContent = `CC1: ${lastMod1} · Ped: ${sustainOn ? 'ON' : 'Off'}`;
+      }
+
+      const key = `${ch}:${cc}`;
+      let st = ccStats.get(key);
+      let jitterFlag = '';
+      if (!st) {
+        ccEmptyEl.style.display = 'none';
+        const el = document.createElement('div');
+        el.className = 'cc-tile';
+        const lbl = ruidoCcLabel(cc, ch);
+        el.innerHTML = `
+          <div class="cc-head"><span>CH ${ch} · CC ${cc}${lbl ? ' · ' + lbl : ''}</span><span class="cc-v">0</span></div>
+          <div class="meter-track"><div class="meter-fill"></div></div>
+          <div class="cc-meta"><span class="cc-rng">0..0</span><span class="cc-st">0 hits</span></div>
+        `;
+        ccGridEl.appendChild(el);
+        st = { ch, cc, val, min: val, max: val, count: 0, lastDir: 0, revCount: 0, lastMs: nowMs, jitterCount: 0, el };
+        ccStats.set(key, st);
+      } else {
+        const diff = val - st.val;
+        const dt = nowMs - st.lastMs;
+        const dir = diff > 0 ? 1 : diff < 0 ? -1 : 0;
+        if (Math.abs(diff) >= 1 && Math.abs(diff) <= 2 && dir !== 0 && st.lastDir !== 0 && dir !== st.lastDir && dt < 90) {
+          st.revCount++;
+          if (st.revCount >= 4) {
+            st.jitterCount++;
+            ccJitterTotal++;
+            st.revCount = 0;
+            jitterFlag = 'WIPER JITTER (±1-2 oscillation)';
+          }
+        } else if (dt > 180 || Math.abs(diff) > 3) {
+          st.revCount = 0;
+        }
+        if (dir !== 0) st.lastDir = dir;
+        st.val = val;
+        st.min = Math.min(st.min, val);
+        st.max = Math.max(st.max, val);
+        st.lastMs = nowMs;
+      }
+      st.count++;
+
+      st.el.querySelector('.cc-v').textContent = String(val);
+      st.el.querySelector('.meter-fill').style.width = `${(val / 127) * 100}%`;
+      const fullSpan = st.min === 0 && st.max === 127;
+      const rngEl = st.el.querySelector('.cc-rng');
+      rngEl.textContent = fullSpan ? '0..127 OK' : `${st.min}..${st.max}`;
+      rngEl.className = `cc-rng${fullSpan ? ' ok' : ''}`;
+      st.el.querySelector('.cc-st').textContent = st.jitterCount > 0 ? `⚠ ${st.jitterCount} jitter` : `${st.count} msg`;
+      if (jitterFlag) {
+        st.el.classList.add('jitter');
+        const hEl = document.getElementById('cc-health-val');
+        hEl.textContent = `${ccJitterTotal} jitter flag${ccJitterTotal === 1 ? '' : 's'}`;
+        hEl.className = 'big-val warn';
+        document.getElementById('cc-health-note').textContent = `CH ${ch} CC ${cc}: ${jitterFlag}`;
+      }
+
+      const delta = lastEventMs >= 0 ? nowMs - lastEventMs : -1;
+      lastEventMs = nowMs;
+      appendLog(
+        devName,
+        delta,
+        `CH ${ch}`,
+        hexText,
+        `CC ${String(cc).padEnd(3)} = ${String(val).padEnd(3)}${jitterFlag ? '  ⚠ ' + jitterFlag : ''}`,
+        Boolean(jitterFlag)
+      );
+    }
+
+    function makeStreamParser(input) {
+      let runningStatus = 0;
+      let inSysEx = false;
+      let status = 0;
+      let needed = 0;
+      let dCount = 0;
+      let d1 = 0;
+
+      const dataLen = (s) => {
+        const hi = s & 0xf0;
+        if (hi === 0xc0 || hi === 0xd0) return 1;
+        if (hi >= 0x80 && hi <= 0xe0) return 2;
+        if (s === 0xf1 || s === 0xf3) return 1;
+        if (s === 0xf2) return 2;
+        return 0;
+      };
+
+      return (ev) => {
+        if (!ev.data || ev.data.length === 0) return;
+        const bytes = ev.data;
+        if (bytes[0] === 0xf0) {
+          for (const fn of sysexListeners) fn(ev, input);
+          const tplMsg = decodeActiveTemplateSysex(bytes);
+          if (tplMsg) {
+            appendLog(input.name || 'Novation', 0, 'SYX', Array.from(bytes).map(hex2).join(' '), tplMsg, false);
+          } else {
+            const headHex = Array.from(bytes.slice(0, 12)).map(hex2).join(' ');
+            appendLog(input.name || 'MIDI In', 0, 'SYX', `RX ${bytes.length}B`, `${headHex}${bytes.length > 12 ? ' …' : ''}`, false);
+          }
+          return;
+        }
+        if (deviceSelect.value !== 'all' && deviceSelect.value !== input.id) return;
+
+        const nowMs = typeof ev.timeStamp === 'number' && ev.timeStamp > 0 ? ev.timeStamp : performance.now();
+        totalPackets++;
+        let msgsInPacket = 0;
+
+        const dispatchVoice = (stByte, b1, b2, twoByte) => {
+          msgsInPacket++;
+          const type = stByte & 0xf0;
+          const ch = (stByte & 0x0f) + 1;
+          const hx = twoByte ? `${hex2(stByte)} ${hex2(b1)}` : `${hex2(stByte)} ${hex2(b1)} ${hex2(b2)}`;
+          const devName = input.name || 'MIDI Input';
+
+          if (type === 0x90 && b2 > 0) {
+            onNoteOn(devName, ch, b1, b2, nowMs, hx);
+          } else if (type === 0x80 || (type === 0x90 && b2 === 0)) {
+            onNoteOff(devName, ch, b1, b2, nowMs, hx);
+          } else if (type === 0xb0) {
+            onControlChange(devName, ch, b1, b2, nowMs, hx);
+          } else if (type === 0xd0) {
+            maxChAt = Math.max(maxChAt, b1);
+            document.getElementById('at-val').textContent = `${b1} / 127`;
+            document.getElementById('at-bar').style.width = `${(b1 / 127) * 100}%`;
+            document.getElementById('at-range').textContent = `Max seen: ${maxChAt} (CH ${ch})`;
+            const delta = lastEventMs >= 0 ? nowMs - lastEventMs : -1;
+            lastEventMs = nowMs;
+            appendLog(devName, delta, `CH ${ch}`, hx, `Channel Aftertouch = ${b1}`);
+          } else if (type === 0xa0) {
+            document.getElementById('pat-val').textContent = `${b2} / 127`;
+            document.getElementById('pat-bar').style.width = `${(b2 / 127) * 100}%`;
+            document.getElementById('pat-range').textContent = `Last pad: ${noteName(b1)} (#${b1}, CH ${ch})`;
+            const delta = lastEventMs >= 0 ? nowMs - lastEventMs : -1;
+            lastEventMs = nowMs;
+            appendLog(devName, delta, `CH ${ch}`, hx, `Poly Aftertouch ${noteName(b1)} (#${b1}) = ${b2}`);
+          } else if (type === 0xe0) {
+            const bend = ((b2 << 7) | b1) - 8192;
+            document.getElementById('pb-val').textContent = bend > 0 ? `+${bend}` : String(bend);
+            document.getElementById('pb-bar').style.width = `${((bend + 8192) / 16383) * 100}%`;
+            const delta = lastEventMs >= 0 ? nowMs - lastEventMs : -1;
+            lastEventMs = nowMs;
+            appendLog(devName, delta, `CH ${ch}`, hx, `Pitch Bend = ${bend}`);
+          } else if (type === 0xc0) {
+            const delta = lastEventMs >= 0 ? nowMs - lastEventMs : -1;
+            lastEventMs = nowMs;
+            appendLog(devName, delta, `CH ${ch}`, hx, `Program Change = ${b1}`);
+          }
+        };
+
+        for (let i = 0; i < bytes.length; i++) {
+          const b = bytes[i];
+          if (b >= 0xf8) {
+            if (b === 0xf8) {
+              if (lastClockMs > 0) {
+                const dt = nowMs - lastClockMs;
+                if (dt > 2 && dt < 250) {
+                  clockIntervals.push(dt);
+                  if (clockIntervals.length > 24) clockIntervals.shift();
+                  const mean = clockIntervals.reduce((a, c) => a + c, 0) / clockIntervals.length;
+                  const bpm = 60000 / (mean * 24);
+                  document.getElementById('clock-bpm').textContent = `${bpm.toFixed(1)} BPM`;
+                }
+              }
+              lastClockMs = nowMs;
+            } else if (b === 0xfa || b === 0xfb || b === 0xfc) {
+              const label = b === 0xfa ? 'Clock START' : b === 0xfb ? 'Clock CONTINUE' : 'Clock STOP';
+              const delta = lastEventMs >= 0 ? nowMs - lastEventMs : -1;
+              lastEventMs = nowMs;
+              appendLog(input.name || 'MIDI Input', delta, 'SYS', hex2(b), label);
+            }
+            continue;
+          }
+          if (b >= 0x80) {
+            dCount = 0;
+            if (b === 0xf0) { inSysEx = true; status = 0; needed = 0; }
+            else if (b === 0xf7) { inSysEx = false; status = 0; needed = 0; }
+            else if (b > 0xf0) { inSysEx = false; status = b; runningStatus = 0; needed = dataLen(b); }
+            else { inSysEx = false; status = b; runningStatus = b; needed = dataLen(b); }
+            continue;
+          }
+          if (inSysEx) continue;
+          if (status === 0 && runningStatus >= 0x80 && runningStatus < 0xf0) {
+            status = runningStatus;
+            needed = dataLen(status);
+          }
+          if (status === 0 || needed === 0) continue;
+          if (needed === 1) {
+            if (status >= 0x80 && status < 0xf0) dispatchVoice(status, b, 0, true);
+            else { status = 0; needed = 0; }
+          } else if (dCount === 0) {
+            d1 = b;
+            dCount = 1;
+          } else {
+            dCount = 0;
+            if (status >= 0x80 && status < 0xf0) dispatchVoice(status, d1, b, false);
+            else { status = 0; needed = 0; }
+          }
+        }
+
+        if (msgsInPacket > 1) multiMsgPackets++;
+        document.getElementById('pkt-stats').textContent =
+          `Packets: ${totalPackets} · Multi-msg USB packets: ${multiMsgPackets}`;
+      };
+    }
+
+    // Controls
+    document.getElementById('tone-btn').addEventListener('click', (e) => {
+      toneEnabled = !toneEnabled;
+      e.currentTarget.dataset.active = String(toneEnabled);
+      e.currentTarget.textContent = toneEnabled ? 'Test Beep: On' : 'Test Beep: Off';
+      if (!toneEnabled) {
+        for (const n of Array.from(activeOscs.keys())) stopTestTone(n);
+      }
+    });
+
+    document.getElementById('pause-btn').addEventListener('click', (e) => {
+      logPaused = !logPaused;
+      e.currentTarget.dataset.active = String(logPaused);
+      e.currentTarget.textContent = logPaused ? 'Resume Log' : 'Pause Log';
+    });
+
+    document.getElementById('reset-btn').addEventListener('click', () => {
+      keyStats.clear();
+      heldNotes.clear();
+      velHistory.length = 0;
+      ccStats.clear();
+      ccGridEl.innerHTML = '';
+      ccEmptyEl.style.display = '';
+      logBox.innerHTML = '';
+      totalVelSum = 0;
+      totalVelCount = 0;
+      keyAnomalyCount = 0;
+      ccJitterTotal = 0;
+      totalPackets = 0;
+      multiMsgPackets = 0;
+      maxChAt = 0;
+      for (const el of keyEls.values()) {
+        el.classList.remove('tested', 'held', 'anomaly');
+        el.querySelector('.vel-fill').style.height = '0%';
+        el.querySelector('.key-vel').textContent = '';
+      }
+      document.getElementById('last-ch').textContent = '—';
+      document.getElementById('last-note-val').textContent = 'Press any key…';
+      document.getElementById('last-note-stats').textContent = 'Walk keys evenly to compare raw 1–127 velocity';
+      const anomEl = document.getElementById('key-anomaly-val');
+      anomEl.textContent = '0 flags';
+      anomEl.className = 'big-val ok';
+      document.getElementById('key-anomaly-note').textContent = 'Checks switch bounce, stuck keys & dirty contacts';
+      const hEl = document.getElementById('cc-health-val');
+      hEl.textContent = '0 jitter flags';
+      hEl.className = 'big-val ok';
+      document.getElementById('cc-health-note').textContent = 'Sweep knobs 0 → 127 to verify full pot travel';
+      document.getElementById('pkt-stats').textContent = 'Packets: 0 · Multi-msg USB packets: 0';
+      renderChecklist();
+      renderHeldNotes();
+      renderVelHistory();
+    });
+
+    // Preset File Downloads (.syx / .mfs / .nktrl2_data) & 1-Click WebMIDI Hardware Flasher
+    const TPL_BUNDLES = window.RUIDO_SYSEX_TEMPLATES || {};
+    const DL_ITEMS = [
+      ['ruido-launch-control-slots1-4.syx', '⬇ Launch Control MK1 (.syx)'],
+      ['ruido-launch-control-xl-slots1-4.syx', '⬇ Launch Control XL (.syx)'],
+      ['ruido-launchpad-x-ch16-grid.syx', '⬇ Launchpad X (Slot 1 Grid .syx)'],
+      ['ruido-launchpad-x-slot2-console.syx', '⬇ Launchpad X (Slot 2 Console .syx)'],
+      ['ruido-launchpad-x-slot3-faders.syx', '⬇ Launchpad X (Slot 3 Faders .syx)'],
+      ['ruido-launchpad-mini-mk3-slot1-filter.syx', '⬇ Launchpad Mini (Slot 1 Filter .syx)'],
+      ['ruido-launchpad-mini-mk3-slot2-console.syx', '⬇ Launchpad Mini (Slot 2 Console .syx)'],
+      ['ruido-launchpad-mini-mk3-slot3-faders.syx', '⬇ Launchpad Mini (Slot 3 Faders .syx)'],
+      ['ruido-launchkey-mini-mk3-pots.syx', '⬇ Launchkey Mini (Pots .syx)'],
+      ['ruido-launchkey-mini-mk3-pads-ch16.syx', '⬇ Launchkey Mini (Pads .syx)'],
+      ['ruido-midi-fighter-twister.mfs', '⬇ Midi Fighter Twister (.mfs)'],
+      ['ruido-midi-fighter-twister.syx', '⬇ Midi Fighter Twister (.syx)'],
+      ['ruido-korg-nanokontrol2.nktrl2_data', '⬇ Korg nanoKONTROL2 (.nktrl2_data)'],
+      ['ruido-korg-nanokontrol2.syx', '⬇ Korg nanoKONTROL2 (.syx)'],
+    ];
+
+    function b64ToBytes(b64) {
+      const bin = atob(b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return arr;
+    }
+
+    function splitSysexFrames(rawBytes) {
+      const frames = [];
+      let start = -1;
+      for (let i = 0; i < rawBytes.length; i++) {
+        if (rawBytes[i] === 0xf0) start = i;
+        else if (rawBytes[i] === 0xf7 && start >= 0) {
+          frames.push(rawBytes.slice(start, i + 1));
+          start = -1;
+        }
+      }
+      return frames;
+    }
+
+    const dlWrap = document.getElementById('dl-links');
+    for (const [fname, label] of DL_ITEMS) {
+      if (!TPL_BUNDLES[fname]) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dl-btn';
+      btn.textContent = label;
+      btn.title = `Download ${fname}`;
+      btn.addEventListener('click', () => {
+        const blob = new Blob([b64ToBytes(TPL_BUNDLES[fname])], { type: 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      });
+      dlWrap.appendChild(btn);
+    }
+
+    const PRESET_SPECS = {
+      'lc-mk1': {
+        matchRe: /launch\s*control(?!\s*xl)/i,
+        packets: [
+          'ruido-launch-control-slot1-filter-mix.syx',
+          'ruido-launch-control-slot2-voice-lfo.syx',
+          'ruido-launch-control-slot3-circuit-lab.syx',
+          'ruido-launch-control-slot4-rhythm-lab.syx',
+        ],
+        frameDelayMs: 500,
+        verifyProdId: 0x0a,
+        doneHint: 'Hold [User] + tap Pad 1 (Filter/Mix), Pad 2 (Voice/LFO), Pad 3 (Circuit Lab), or Pad 4 (Rhythm Lab)!',
+      },
+      lcxl: {
+        matchRe: /launch\s*control\s*xl/i,
+        packets: [
+          'ruido-launch-control-xl-slot1-voice-filter.syx',
+          'ruido-launch-control-xl-slot2-lfo-space.syx',
+          'ruido-launch-control-xl-slot3-circuit-lab.syx',
+          'ruido-launch-control-xl-slot4-rhythm-lab.syx',
+        ],
+        frameDelayMs: 500,
+        verifyProdId: 0x11,
+        doneHint: 'Hold [User] + press [Track Focus 1..4]: 1=Voice & Filter, 2=LFO/Pan/±4 Oct, 3=Circuit Lab, 4=Rhythm Lab!',
+      },
+      lpx: {
+        matchRe: /lpx\s*midi|launchpad\s*x/i,
+        packets: ['ruido-launchpad-x-ch16-grid.syx'],
+        frameDelayMs: 350,
+        verifyProdId: null,
+        doneHint: 'Select Custom Slot 1 ([Custom] + right [Volume]) on Launchpad X before flashing!',
+      },
+      'lpx-console': {
+        matchRe: /lpx\s*midi|launchpad\s*x/i,
+        packets: ['ruido-launchpad-x-slot2-console.syx'],
+        frameDelayMs: 350,
+        verifyProdId: null,
+        doneHint: 'Select Custom Slot 2 ([Custom] + right [Pan]) on Launchpad X before flashing!',
+      },
+      'lpx-faders': {
+        matchRe: /lpx\s*midi|launchpad\s*x/i,
+        packets: ['ruido-launchpad-x-slot3-faders.syx'],
+        frameDelayMs: 350,
+        verifyProdId: null,
+        doneHint: 'Select Custom Slot 3 ([Custom] + right [Send A]) on Launchpad X before flashing!',
+      },
+      lpm: {
+        matchRe: /lpmminimk3\s*midi|launchpad\s*mini/i,
+        packets: ['ruido-launchpad-mini-mk3-slot1-filter.syx'],
+        frameDelayMs: 350,
+        verifyProdId: null,
+        doneHint: 'Select Custom Slot 1 ([Drums]) on Launchpad Mini MK3 before flashing 8 Filter Touch Faders!',
+      },
+      'lpm-console': {
+        matchRe: /lpmminimk3\s*midi|launchpad\s*mini/i,
+        packets: ['ruido-launchpad-mini-mk3-slot2-console.syx'],
+        frameDelayMs: 350,
+        verifyProdId: null,
+        doneHint: 'Select Custom Slot 2 ([Keys]) on Launchpad Mini MK3 before flashing!',
+      },
+      'lpm-faders': {
+        matchRe: /lpmminimk3\s*midi|launchpad\s*mini/i,
+        packets: ['ruido-launchpad-mini-mk3-slot3-faders.syx'],
+        frameDelayMs: 350,
+        verifyProdId: null,
+        doneHint: 'Select Custom Slot 3 ([User]) on Launchpad Mini MK3 before flashing!',
+      },
+      lkm: {
+        matchRe: /lkminimk3\s*midi|launchkey\s*mini/i,
+        packets: ['ruido-launchkey-mini-mk3-pots.syx', 'ruido-launchkey-mini-mk3-pads-ch16.syx'],
+        frameDelayMs: 350,
+        verifyProdId: null,
+        doneHint: 'Hold [Shift] + Top Pad 5 ([Custom]) for Pots & [Shift] + Bottom Pad 3 ([Custom]) for Pads!',
+      },
+      mft: {
+        matchRe: /midi\s*fighter\s*twister/i,
+        packets: ['ruido-midi-fighter-twister.syx'],
+        frameDelayMs: 18,
+        verifyProdId: null,
+        doneHint: 'Use left/right side buttons to step Banks 1–4 (or import ruido-midi-fighter-twister.mfs in Midi Fighter Utility)!',
+      },
+      nkl2: {
+        matchRe: /nanokontrol\s*2/i,
+        packets: ['ruido-korg-nanokontrol2.syx'],
+        frameDelayMs: 120,
+        korgSearch: true,
+        verifyProdId: null,
+        doneHint: 'Scene saved to nanoKONTROL2 (or import ruido-korg-nanokontrol2.nktrl2_data in Korg Kontrol Editor)!',
+      },
+    };
+
+    let sysexAccess = null;
+    const sysexListeners = new Set();
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const isAuxDawPort = (name) => /\bhui\b|\bmackie\b|\bmcu\b|\bdaw\b/i.test(name || '');
+
+    function populateSysexOutputs(access, presetKey) {
+      const outSel = document.getElementById('sysex-out-select');
+      const prev = outSel.value;
+      outSel.innerHTML = '<option value="auto">Auto-Detect Controller USB Output</option>';
+      const spec = PRESET_SPECS[presetKey];
+      let matchedId = '';
+      for (const out of access.outputs.values()) {
+        if (isAuxDawPort(out.name)) continue;
+        const opt = document.createElement('option');
+        opt.value = out.id;
+        opt.textContent = out.name || `MIDI Output`;
+        outSel.appendChild(opt);
+        if (!matchedId && spec && spec.matchRe.test(out.name || '')) {
+          matchedId = out.id;
+        }
+      }
+      if (prev !== 'auto' && Array.from(outSel.options).some((o) => o.value === prev)) {
+        outSel.value = prev;
+      } else if (matchedId) {
+        outSel.value = matchedId;
+      }
+    }
+
+    function bytesEqual(a, b) {
+      if (!a || !b || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+      return true;
+    }
+
+    function decodeActiveTemplateSysex(d) {
+      if (!d || d.length !== 9) return null;
+      if (d[0] === 0xf0 && d[1] === 0x00 && d[2] === 0x20 && d[3] === 0x29 && d[4] === 0x02 &&
+          (d[5] === 0x11 || d[5] === 0x0a) && d[6] === 0x77 && d[8] === 0xf7) {
+        const idx = d[7];
+        const dev = d[5] === 0x11 ? 'LCXL' : 'Launch Control';
+        const slotName = idx < 8 ? `User Template ${idx + 1}` : `Factory Template ${idx - 7}`;
+        const badge = document.getElementById('active-tpl-badge');
+        if (badge) {
+          badge.textContent = `${dev} → ${slotName}`;
+          badge.className = idx >= 0 && idx <= 3 ? 'ok' : 'warn';
+        }
+        return `${dev} switched to ${slotName}`;
+      }
+      return null;
+    }
+
+    document.getElementById('flash-sysex-btn').addEventListener('click', async () => {
+      const stEl = document.getElementById('sysex-status');
+      const presetKey = document.getElementById('tpl-preset').value;
+      const spec = PRESET_SPECS[presetKey];
+      if (!navigator.requestMIDIAccess) {
+        stEl.textContent = 'WebMIDI unavailable (use Chrome / Edge)';
+        stEl.className = 'bad';
+        return;
+      }
+      try {
+        if (!sysexAccess || !sysexAccess.sysexEnabled) {
+          stEl.textContent = 'Requesting WebMIDI SysEx permission…';
+          stEl.className = 'warn';
+          sysexAccess = await navigator.requestMIDIAccess({ sysex: true });
+          bindMidiAccess(sysexAccess);
+        }
+        appendLog('WebMIDI', 0, 'SYS', `sysex=${sysexAccess.sysexEnabled}`, `Outputs=${sysexAccess.outputs.size} Inputs=${sysexAccess.inputs.size}`);
+        if (!sysexAccess.sysexEnabled) {
+          stEl.textContent = 'Browser blocked SysEx (sysexEnabled=false) — open http://127.0.0.1:8080/midi-test.html in external Chrome';
+          stEl.className = 'bad';
+          return;
+        }
+        populateSysexOutputs(sysexAccess, presetKey);
+        const outSel = document.getElementById('sysex-out-select');
+        let targetOut = outSel.value !== 'auto' ? sysexAccess.outputs.get(outSel.value) : null;
+        if (!targetOut) {
+          for (const out of sysexAccess.outputs.values()) {
+            if (!isAuxDawPort(out.name) && spec.matchRe.test(out.name || '')) {
+              targetOut = out;
+              outSel.value = out.id;
+              break;
+            }
+          }
+        }
+        if (!targetOut) {
+          const nonAux = Array.from(sysexAccess.outputs.values()).filter((o) => !isAuxDawPort(o.name));
+          if (nonAux.length === 0) {
+            stEl.textContent = 'No MIDI Outputs found — plug controller in via USB';
+            stEl.className = 'bad';
+          } else {
+            stEl.textContent = 'Select your MIDI Output port in the dropdown and click Flash again';
+            stEl.className = 'warn';
+          }
+          return;
+        }
+        await targetOut.open().catch(() => {});
+
+        const dumpReplies = new Map();
+        let rxAnySysex = false;
+        let korgDetectedCh = 0;
+        let korgWriteComplete = false;
+        const onSysexReply = (ev) => {
+          const d = ev.data;
+          if (!d || d[0] !== 0xf0) return;
+          rxAnySysex = true;
+          if (d.length > 20 && d[1] === 0x00 && d[2] === 0x20 && d[3] === 0x29 &&
+              d[4] === 0x02 && d[6] === 0x77) {
+            dumpReplies.set(`${d[5]}:${d[7]}`, new Uint8Array(d));
+          } else if (d.length === 15 && d[1] === 0x42 && d[2] === 0x50 && d[3] === 0x01) {
+            korgDetectedCh = d[4] & 0x0f;
+          } else if (d.length === 11 && d[1] === 0x42 && d[7] === 0x5f && d[8] === 0x21) {
+            korgWriteComplete = true;
+          }
+        };
+        sysexListeners.add(onSysexReply);
+
+        try {
+          // Send Universal Device Inquiry (F0 7E 7F 06 01 F7), plus Korg Search Request if Korg
+          targetOut.send(new Uint8Array([0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]));
+          if (spec.korgSearch) {
+            targetOut.send(new Uint8Array([0xf0, 0x42, 0x50, 0x00, 0x00, 0xf7]));
+          }
+          await sleep(160);
+
+          const expectedSlots = [];
+          let totalSent = 0;
+          let totalFrames = 0;
+          for (let i = 0; i < spec.packets.length; i++) {
+            const fname = spec.packets[i];
+            const rawBundle = b64ToBytes(TPL_BUNDLES[fname]);
+            expectedSlots.push(rawBundle);
+            const frames = splitSysexFrames(rawBundle);
+            for (let f = 0; f < frames.length; f++) {
+              const frame = frames[f];
+              if (spec.korgSearch && frame.length >= 4 && frame[1] === 0x42 && (frame[2] & 0xf0) === 0x40) {
+                frame[2] = 0x40 | (korgDetectedCh & 0x0f);
+              }
+              if (f === 0 || f === frames.length - 1 || (f % 16) === 0) {
+                stEl.textContent = frames.length > 1
+                  ? `Flashing packet ${f + 1}/${frames.length} to ${targetOut.name}…`
+                  : `Writing template ${i + 1}/${spec.packets.length} to ${targetOut.name}…`;
+                stEl.className = 'warn';
+              }
+              targetOut.send(frame);
+              totalSent += frame.length;
+              totalFrames++;
+              await sleep(spec.frameDelayMs || 50);
+            }
+            appendLog(targetOut.name || 'MIDI Out', 0, 'SYX', `TX ${rawBundle.length}B`, `Sent ${fname} (${frames.length} frame${frames.length === 1 ? '' : 's'})`);
+          }
+
+          let verified = false;
+          if (spec.verifyProdId !== null) {
+            stEl.textContent = `Reading back EEPROM Slots 1–${expectedSlots.length} from ${targetOut.name}…`;
+            for (let slot = 0; slot < expectedSlots.length; slot++) {
+              targetOut.send(new Uint8Array([0xf0, 0x00, 0x20, 0x29, 0x02, spec.verifyProdId, 0x79, slot, 0xf7]));
+              await sleep(300);
+            }
+            // Force-reload User Template 1 (00) into active hardware RAM by hopping Factory 1 (08) -> User 1 (00)
+            targetOut.send(new Uint8Array([0xf0, 0x00, 0x20, 0x29, 0x02, spec.verifyProdId, 0x77, 0x08, 0xf7]));
+            await sleep(150);
+            targetOut.send(new Uint8Array([0xf0, 0x00, 0x20, 0x29, 0x02, spec.verifyProdId, 0x77, 0x00, 0xf7]));
+            await sleep(180);
+            const badge = document.getElementById('active-tpl-badge');
+            if (badge) {
+              badge.textContent = `${spec.verifyProdId === 0x11 ? 'LCXL' : 'Launch Control'} → User Template 1`;
+              badge.className = 'ok';
+            }
+
+            verified = expectedSlots.every((exp, slot) =>
+              bytesEqual(dumpReplies.get(`${spec.verifyProdId}:${slot}`), exp)
+            );
+            if (verified) {
+              appendLog(targetOut.name || 'MIDI In', 0, 'SYX', '0x79 OK', `EEPROM readback 100% byte-verified for Slots 1–${expectedSlots.length}`);
+            } else {
+              const lens = expectedSlots
+                .map((_, s) => {
+                  const r = dumpReplies.get(`${spec.verifyProdId}:${s}`);
+                  return `r${s}=${r ? r.length : 0}B`;
+                })
+                .join(' ');
+              appendLog(targetOut.name || 'MIDI In', 0, 'SYX', '0x79 MISS', lens);
+            }
+          }
+
+          if (verified) {
+            stEl.textContent = `✓ Flashed, Byte-Verified in EEPROM & Activated User Template 1 on "${targetOut.name}"!`;
+            stEl.className = 'ok';
+          } else if (korgWriteComplete) {
+            stEl.textContent = `✓ Flashed & Saved Scene to EEPROM on "${targetOut.name}"! ${spec.doneHint || ''}`;
+            stEl.className = 'ok';
+          } else if (spec.verifyProdId !== null && !rxAnySysex) {
+            stEl.textContent = `⚠ Embedded IDE browser blocked SysEx I/O — open http://127.0.0.1:8080/midi-test.html in external Google Chrome and click Flash!`;
+            stEl.className = 'warn';
+          } else {
+            stEl.textContent = `✓ Sent ${totalSent} B (${totalFrames} SysEx frames) to "${targetOut.name}"! ${spec.doneHint || ''}`;
+            stEl.className = 'ok';
+          }
+        } finally {
+          sysexListeners.delete(onSysexReply);
+        }
+      } catch (err) {
+        stEl.textContent = `SysEx Error: ${err && err.message ? err.message : 'Permission denied'}`;
+        stEl.className = 'bad';
+      }
+    });
+
+    document.getElementById('tpl-preset').addEventListener('change', (e) => {
+      if (sysexAccess) populateSysexOutputs(sysexAccess, e.target.value);
+    });
+
+    // Auto-select matching preset when we detect a known MIDI controller input!
+    function autoPickPresetFromInputs(midi) {
+      const names = Array.from(midi.inputs.values()).map((i) => i.name || '').join(' | ');
+      const sel = document.getElementById('tpl-preset');
+      if (/launch\s*control\s*xl/i.test(names)) sel.value = 'lcxl';
+      else if (/launch\s*control/i.test(names)) sel.value = 'lc-mk1';
+      else if (/lpx|launchpad\s*x/i.test(names)) sel.value = 'lpx';
+      else if (/lpmminimk3|launchpad\s*mini/i.test(names)) sel.value = 'lpm';
+      else if (/lkminimk3|launchkey\s*mini/i.test(names)) sel.value = 'lkm';
+      else if (/midi\s*fighter\s*twister/i.test(names)) sel.value = 'mft';
+      else if (/nanokontrol\s*2/i.test(names)) sel.value = 'nkl2';
+    }
+
+    function bindMidiAccess(midi) {
+      const pill = document.getElementById('conn-pill');
+      const refreshPorts = () => {
+        const prev = deviceSelect.value;
+        deviceSelect.innerHTML = '<option value="all">All MIDI Inputs</option>';
+        let count = 0;
+        for (const input of midi.inputs.values()) {
+          input.onmidimessage = makeStreamParser(input);
+          const opt = document.createElement('option');
+          opt.value = input.id;
+          opt.textContent = input.name || `MIDI Input ${count + 1}`;
+          deviceSelect.appendChild(opt);
+          count++;
+        }
+        if (Array.from(deviceSelect.options).some((o) => o.value === prev)) {
+          deviceSelect.value = prev;
+        }
+        autoPickPresetFromInputs(midi);
+        if (midi.sysexEnabled) {
+          populateSysexOutputs(midi, document.getElementById('tpl-preset').value);
+        }
+        pill.textContent = count > 0
+          ? `${count} MIDI Input${count === 1 ? '' : 's'}${midi.sysexEnabled ? ' (SysEx Ready)' : ''}`
+          : '0 MIDI Inputs Detected';
+        pill.className = `pill ${count > 0 ? 'ok' : 'warn'}`;
+      };
+      midi.onstatechange = refreshPorts;
+      refreshPorts();
+    }
+
+    // Boot WebMIDI (prefer single unified SysEx-capable session just like Novation Components)
+    async function initMidi() {
+      const pill = document.getElementById('conn-pill');
+      if (!navigator.requestMIDIAccess) {
+        pill.textContent = 'WebMIDI Not Supported (Use Chrome/Edge)';
+        pill.classList.add('bad');
+        return;
+      }
+      try {
+        sysexAccess = await navigator.requestMIDIAccess({ sysex: true });
+        bindMidiAccess(sysexAccess);
+      } catch {
+        try {
+          const midi = await navigator.requestMIDIAccess({ sysex: false });
+          bindMidiAccess(midi);
+        } catch {
+          pill.textContent = 'MIDI Permission Denied';
+          pill.classList.add('bad');
+        }
+      }
+    }
+    initMidi();
+  </script>
+</body>
+</html>

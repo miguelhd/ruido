@@ -10,7 +10,6 @@ namespace ruido {
 
 namespace {
 
-constexpr float kModeWipeDurationSec = 0.220f;
 constexpr uint16_t kAnalogWhiteExprMask = 0x0FFFu;    // White 0..11
 constexpr uint16_t kAnalogBlackExprMask = 0x00FFu;    // Black 0..7 (OP1..GLO)
 constexpr uint16_t kRepressLatchThresholdQ16 = 6554u; // ~10% squeeze to re-latch already-held pad
@@ -78,10 +77,14 @@ void KeyboardEngine::clearKeyHold() noexcept {
     holdActive_ = false;
     latchedBlackMask_ = 0u;
     latchedWhiteMask_ = 0u;
+    midiLatBlackMask_ = 0u;
+    midiLatWhiteMask_ = 0u;
     repressBlackMask_ = 0u;
     repressWhiteMask_ = 0u;
     latchedBlackPressureQ16_.fill(0u);
     latchedWhitePressureQ16_.fill(0u);
+    midiLatBlackPressureQ16_.fill(0u);
+    midiLatWhitePressureQ16_.fill(0u);
 }
 
 void KeyboardEngine::reset() noexcept {
@@ -92,8 +95,16 @@ void KeyboardEngine::reset() noexcept {
     whitePressSeq_.fill(0u);
     loopBlackPressureQ16_.fill(0u);
     loopWhitePressureQ16_.fill(0u);
+    midiBlackPressureQ16_.fill(0u);
+    midiWhitePressureQ16_.fill(0u);
+    midiBlackSeq_.fill(0u);
+    midiWhiteSeq_.fill(0u);
+    midiMuteSeq_.fill(0u);
+    midiSoloSeq_.fill(0u);
     loopBlackMask_ = 0u;
     loopWhiteMask_ = 0u;
+    midiBlackMask_ = 0u;
+    midiWhiteMask_ = 0u;
     clearKeyHold();
     heldBlackMask_ = 0u;
     heldWhiteMask_ = 0u;
@@ -104,10 +115,15 @@ void KeyboardEngine::reset() noexcept {
     unassignedChannelEvent_ = -1;
     shiftSceneMask_ = 0u;
     shiftSoloHeldMask_ = 0u;
+    midiMuteHeldMask_ = 0u;
+    midiSoloHeldMask_ = 0u;
+    ccMuteHeldMask_ = 0u;
+    ccSoloHeldMask_ = 0u;
     shiftModelEvent_ = -1;
     holdToggledEvent_ = false;
     tapTempoEvent_ = false;
     midiClockSynced_ = false;
+    midiShiftHeld_ = false;
     latch_ = {};
     config_ = {};
     wipePhase_ = 0.0f;
@@ -137,10 +153,18 @@ float KeyboardEngine::maxHeldPressure() const noexcept {
         if (isBlackHeld(i) && blackPressureQ16_[i] > qMax) {
             qMax = blackPressureQ16_[i];
         }
+        if (i < kNumTopMacroKeys && ((midiBlackMask_ >> i) & 1u) != 0u &&
+            midiBlackPressureQ16_[i] > qMax) {
+            qMax = midiBlackPressureQ16_[i];
+        }
     }
     for (size_t i = 0u; i < kNumWhiteKeys; ++i) {
         if (isWhiteHeld(i) && whitePressureQ16_[i] > qMax) {
             qMax = whitePressureQ16_[i];
+        }
+        if (i < kMuteWhiteKeyBase && ((midiWhiteMask_ >> i) & 1u) != 0u &&
+            midiWhitePressureQ16_[i] > qMax) {
+            qMax = midiWhitePressureQ16_[i];
         }
     }
     return dequantizePressureU16(qMax);
@@ -399,69 +423,120 @@ void KeyboardEngine::setWhitePressure(uint8_t whiteIdx, float pressure) noexcept
 
 void KeyboardEngine::buildEffectiveInput(EffectiveInputBufs& out) const noexcept {
     out = {};
-    out.soloHeld = isShiftHeld() ? shiftSoloHeldMask_ : 0u;
+    out.soloHeld = static_cast<uint8_t>((isShiftHeld() ? shiftSoloHeldMask_ : 0u) |
+                                        midiSoloHeldMask_ | ccSoloHeldMask_);
 
     for (size_t i = 0u; i < kNumTopMacroKeys; ++i) {
         const uint16_t bit = static_cast<uint16_t>(1u << i);
         const bool phys = isBlackHeld(i) && (shiftSwallowedBlackMask_ & bit) == 0u;
-        const bool lat = holdActive_ && ((latchedBlackMask_ & bit) != 0u);
+        const bool midiLive = (midiBlackMask_ & bit) != 0u;
+        const bool lat = holdActive_ && (((latchedBlackMask_ | midiLatBlackMask_) & bit) != 0u);
         const bool loop = (loopBlackMask_ & bit) != 0u;
-        if (phys || lat || loop) {
+        if (phys || midiLive || lat || loop) {
             out.blackHeld[i] = true;
             out.blackMask |= bit;
             uint16_t q = phys ? blackPressureQ16_[i] : 0u;
-            if (lat && latchedBlackPressureQ16_[i] > q) {
-                q = latchedBlackPressureQ16_[i];
+            if (midiLive && midiBlackPressureQ16_[i] > q) {
+                q = midiBlackPressureQ16_[i];
+            }
+            if (lat) {
+                if ((latchedBlackMask_ & bit) != 0u && latchedBlackPressureQ16_[i] > q) {
+                    q = latchedBlackPressureQ16_[i];
+                }
+                if ((midiLatBlackMask_ & bit) != 0u && midiLatBlackPressureQ16_[i] > q) {
+                    q = midiLatBlackPressureQ16_[i];
+                }
             }
             if (loop && loopBlackPressureQ16_[i] > q) {
                 q = loopBlackPressureQ16_[i];
             }
             out.blackPress[i] = dequantizePressureU16(q);
-            out.blackSeq[i] = phys ? (blackPressSeq_[i] + 4u) : (loop ? 2u : 1u);
+            uint16_t liveSeq = phys ? blackPressSeq_[i] : 0u;
+            if (midiLive && midiBlackSeq_[i] > liveSeq) {
+                liveSeq = midiBlackSeq_[i];
+            }
+            out.blackSeq[i] =
+                (liveSeq > 0u) ? static_cast<uint16_t>(liveSeq + 4u) : (loop ? 2u : 1u);
         }
     }
 
     for (size_t w = 0u; w < kMuteWhiteKeyBase; ++w) {
         const uint16_t bit = static_cast<uint16_t>(1u << w);
         const bool phys = isWhiteHeld(w) && (shiftSwallowedWhiteMask_ & bit) == 0u;
-        const bool lat = holdActive_ && ((latchedWhiteMask_ & bit) != 0u);
+        const bool midiLive = (midiWhiteMask_ & bit) != 0u;
+        const bool lat = holdActive_ && (((latchedWhiteMask_ | midiLatWhiteMask_) & bit) != 0u);
         const bool loop = (loopWhiteMask_ & bit) != 0u;
-        if (phys || lat || loop) {
+        if (phys || midiLive || lat || loop) {
             out.whiteHeld[w] = true;
             out.whiteMask |= bit;
             uint16_t q = phys ? whitePressureQ16_[w] : 0u;
-            if (lat && latchedWhitePressureQ16_[w] > q) {
-                q = latchedWhitePressureQ16_[w];
+            if (midiLive && midiWhitePressureQ16_[w] > q) {
+                q = midiWhitePressureQ16_[w];
+            }
+            if (lat) {
+                if ((latchedWhiteMask_ & bit) != 0u && latchedWhitePressureQ16_[w] > q) {
+                    q = latchedWhitePressureQ16_[w];
+                }
+                if ((midiLatWhiteMask_ & bit) != 0u && midiLatWhitePressureQ16_[w] > q) {
+                    q = midiLatWhitePressureQ16_[w];
+                }
             }
             if (loop && loopWhitePressureQ16_[w] > q) {
                 q = loopWhitePressureQ16_[w];
             }
             out.whitePress[w] = dequantizePressureU16(q);
-            out.whiteSeq[w] = phys ? (whitePressSeq_[w] + 4u) : (loop ? 2u : 1u);
+            uint16_t liveSeq = phys ? whitePressSeq_[w] : 0u;
+            if (midiLive && midiWhiteSeq_[w] > liveSeq) {
+                liveSeq = midiWhiteSeq_[w];
+            }
+            out.whiteSeq[w] =
+                (liveSeq > 0u) ? static_cast<uint16_t>(liveSeq + 4u) : (loop ? 2u : 1u);
         }
     }
 
     for (uint8_t v = 0u; v < kNumOscillators; ++v) {
         const size_t mIdx = kMuteWhiteKeyBase + v;
         const uint16_t bit = static_cast<uint16_t>(1u << mIdx);
-        if (isWhiteHeld(mIdx) && (shiftSwallowedWhiteMask_ & bit) == 0u) {
-            out.muteHeld |= static_cast<uint8_t>(1u << v);
+        const uint8_t vBit = static_cast<uint8_t>(1u << v);
+        const bool physMute = isWhiteHeld(mIdx) && (shiftSwallowedWhiteMask_ & bit) == 0u;
+        const bool midiMute = (midiMuteHeldMask_ & vBit) != 0u;
+        const bool ccMute = (ccMuteHeldMask_ & vBit) != 0u;
+        if (physMute || midiMute || ccMute) {
+            out.muteHeld |= vBit;
             out.whiteHeld[mIdx] = true;
             out.whiteMask |= bit;
-            out.whiteSeq[mIdx] = whitePressSeq_[mIdx] + 4u;
+            uint16_t mSeq = physMute ? whitePressSeq_[mIdx] : 0u;
+            if (midiMute && midiMuteSeq_[v] > mSeq) {
+                mSeq = midiMuteSeq_[v];
+            }
+            out.whiteSeq[mIdx] = (mSeq > 0u) ? static_cast<uint16_t>(mSeq + 4u) : 1u;
         }
-        if ((out.soloHeld & (1u << v)) != 0u) {
-            out.whiteSeq[mIdx] = whitePressSeq_[mIdx] + 4u;
+        if ((out.soloHeld & vBit) != 0u) {
+            uint16_t sSeq =
+                ((isShiftHeld() && (shiftSoloHeldMask_ & vBit) != 0u)) ? whitePressSeq_[mIdx] : 0u;
+            if (((midiSoloHeldMask_ & vBit) != 0u) && midiSoloSeq_[v] > sSeq) {
+                sSeq = midiSoloSeq_[v];
+            }
+            if (sSeq > 0u) {
+                out.whiteSeq[mIdx] = static_cast<uint16_t>(sSeq + 4u);
+            }
         }
     }
 }
 
 void KeyboardEngine::evaluate(EngineControlState& state, HudState& hud) const noexcept {
     hud.keyboardModel = model_;
-    hud.shiftHeld = isShiftHeld();
+    hud.shiftHeld = isPhysicalShiftHeld();
+    hud.midiShiftHeld = midiShiftHeld_;
     hud.keyHoldLatched = holdActive_;
-    hud.latchedBlackMask = holdActive_ ? (latchedBlackMask_ & kAnalogBlackExprMask) : 0u;
-    hud.latchedWhiteMask = holdActive_ ? (latchedWhiteMask_ & kAnalogWhiteExprMask) : 0u;
+    hud.latchedBlackMask =
+        holdActive_
+            ? static_cast<uint16_t>((latchedBlackMask_ | midiLatBlackMask_) & kAnalogBlackExprMask)
+            : 0u;
+    hud.latchedWhiteMask =
+        holdActive_
+            ? static_cast<uint16_t>((latchedWhiteMask_ | midiLatWhiteMask_) & kAnalogWhiteExprMask)
+            : 0u;
     hud.loopBlackMask = static_cast<uint8_t>(loopBlackMask_ & 0xFFu);
     hud.loopWhiteMask = loopWhiteMask_ & kAnalogWhiteExprMask;
     hud.keyHoldCount =
@@ -471,8 +546,16 @@ void KeyboardEngine::evaluate(EngineControlState& state, HudState& hud) const no
     for (size_t i = 0u; i < kNumBlackKeys; ++i) {
         uint16_t q = isBlackHeld(i) ? blackPressureQ16_[i] : 0u;
         if (i < kNumTopMacroKeys) {
-            if (((hud.latchedBlackMask >> i) & 1u) != 0u && latchedBlackPressureQ16_[i] > q) {
-                q = latchedBlackPressureQ16_[i];
+            if (((midiBlackMask_ >> i) & 1u) != 0u && midiBlackPressureQ16_[i] > q) {
+                q = midiBlackPressureQ16_[i];
+            }
+            if (((hud.latchedBlackMask >> i) & 1u) != 0u) {
+                if (latchedBlackPressureQ16_[i] > q) {
+                    q = latchedBlackPressureQ16_[i];
+                }
+                if (midiLatBlackPressureQ16_[i] > q) {
+                    q = midiLatBlackPressureQ16_[i];
+                }
             }
             if (((hud.loopBlackMask >> i) & 1u) != 0u && loopBlackPressureQ16_[i] > q) {
                 q = loopBlackPressureQ16_[i];
@@ -483,8 +566,16 @@ void KeyboardEngine::evaluate(EngineControlState& state, HudState& hud) const no
     for (size_t i = 0u; i < kNumWhiteKeys; ++i) {
         uint16_t q = isWhiteHeld(i) ? whitePressureQ16_[i] : 0u;
         if (i < kMuteWhiteKeyBase) {
-            if (((hud.latchedWhiteMask >> i) & 1u) != 0u && latchedWhitePressureQ16_[i] > q) {
-                q = latchedWhitePressureQ16_[i];
+            if (((midiWhiteMask_ >> i) & 1u) != 0u && midiWhitePressureQ16_[i] > q) {
+                q = midiWhitePressureQ16_[i];
+            }
+            if (((hud.latchedWhiteMask >> i) & 1u) != 0u) {
+                if (latchedWhitePressureQ16_[i] > q) {
+                    q = latchedWhitePressureQ16_[i];
+                }
+                if (midiLatWhitePressureQ16_[i] > q) {
+                    q = midiLatWhitePressureQ16_[i];
+                }
             }
             if (((hud.loopWhiteMask >> i) & 1u) != 0u && loopWhitePressureQ16_[i] > q) {
                 q = loopWhitePressureQ16_[i];
@@ -543,7 +634,8 @@ void KeyboardEngine::evaluate(EngineControlState& state, HudState& hud) const no
 
     // Suppress hands-off HOLD-latched punches (`seq == 1`) from `hud.activePunch` so Clean Scope
     // returns to pure waveform when hands lift! Also inspect HOLD / TAP when physically held.
-    if (!anyKeyHeld()) {
+    const uint16_t maxLiveExprSeq = latestActiveLiveSeq();
+    if (!anyKeyHeld() && maxLiveExprSeq == 0u) {
         hud.activePunch = KeyPunchKind::None;
         hud.activePunchVoice = 0u;
         hud.activePunchValue = 0.0f;
@@ -551,25 +643,8 @@ void KeyboardEngine::evaluate(EngineControlState& state, HudState& hud) const no
     }
 
     PunchTracker physPunch{};
-    // Re-pick only physically held keys (seq >= 5) or HOLD / TAP switches
-    if (hud.activePunch != KeyPunchKind::None) {
-        uint16_t maxPhysExprSeq = 0u;
-        for (size_t i = 0u; i < kNumTopMacroKeys; ++i) {
-            if (isBlackHeld(i) && (shiftSwallowedBlackMask_ & (1u << i)) == 0u &&
-                blackPressSeq_[i] > maxPhysExprSeq) {
-                maxPhysExprSeq = blackPressSeq_[i];
-            }
-        }
-        for (size_t w = 0u; w < kNumWhiteKeys; ++w) {
-            if (isWhiteHeld(w) && (shiftSwallowedWhiteMask_ & (1u << w)) == 0u &&
-                whitePressSeq_[w] > maxPhysExprSeq) {
-                maxPhysExprSeq = whitePressSeq_[w];
-            }
-        }
-        if (maxPhysExprSeq > 0u) {
-            physPunch.note(maxPhysExprSeq, hud.activePunch, hud.activePunchVoice,
-                           hud.activePunchValue);
-        }
+    if (hud.activePunch != KeyPunchKind::None && maxLiveExprSeq > 0u) {
+        physPunch.note(maxLiveExprSeq, hud.activePunch, hud.activePunchVoice, hud.activePunchValue);
     }
     if (hud.selPageOpen && isBlackHeld(kHoldBlackKeyIdx) &&
         (shiftSwallowedBlackMask_ & (1u << kHoldBlackKeyIdx)) == 0u) {
@@ -581,107 +656,6 @@ void KeyboardEngine::evaluate(EngineControlState& state, HudState& hud) const no
         physPunch.note(blackPressSeq_[kTapBlackKeyIdx], KeyPunchKind::TapTempo, 0u, 1.0f);
     }
     physPunch.commitTo(hud);
-}
-
-void KeyboardEngine::stepAndComputeKeyLeds(float dtSec, float animPhase,
-                                           const EngineControlState& state, const HudState& hud,
-                                           const EngineTelemetry& telemetry,
-                                           LedState& outLeds) noexcept {
-    if (wipePhase_ > 0.0f) {
-        wipePhase_ = clampf(wipePhase_ - dtSec * (1.0f / kModeWipeDurationSec), 0.0f, 1.0f);
-    }
-
-    const uint8_t stutMask = telemetry.stutterGateMask.load(std::memory_order_relaxed);
-    const float rhythmPhase = telemetry.rhythmPhase.load(std::memory_order_relaxed);
-    computeKeyboardModelRestLeds(model_, state, hud, outLeds.blackKeyLeds, outLeds.whiteKeyLeds);
-
-    // Pure-blinking `SAVE`/`DELETE` rule: while `saveArmed`, keyboard LEDs convey ONLY the blinking
-    // Scene target affordance (`Keys 9-12`) with zero other keybed state!
-    if (hud.saveArmed) {
-        return;
-    }
-
-    // TAP (`POLY`, Black 9) pulses on quarter notes in 3/3 RHYTHM LAB and whenever external MIDI
-    // Clock is connected (`hud.midiClockSynced`), reflecting current tempo across all models.
-    if (!hud.shiftHeld && (model_ == KeyboardModel::RhythmLab || hud.midiClockSynced)) {
-        const float clkPh = hud.midiClockSynced ? state.global.midiClockPhase01 : rhythmPhase;
-        outLeds.blackKeyLeds[kTapBlackKeyIdx] =
-            computeTapTempoBeatGlow(state, clkPh, hud.midiClockSynced);
-    }
-    if (!hud.shiftHeld) {
-        applyMidiGatedVoiceLeds(state, telemetry, outLeds.whiteKeyLeds);
-    }
-
-    if (!hud.shiftHeld) {
-        EffectiveInputBufs eff{};
-        buildEffectiveInput(eff);
-        if (state.global.masterRun && (eff.blackMask | eff.whiteMask) != 0u) {
-            const KeyboardInputView view{eff.blackHeld,  eff.whiteHeld, eff.blackPress,
-                                         eff.whitePress, eff.blackSeq,  eff.whiteSeq,
-                                         eff.blackMask,  eff.whiteMask, eff.muteHeld,
-                                         eff.soloHeld,   latch_,        config_};
-            keyboardModelOps(model_).choreographActiveLeds(view, animPhase, state, hud, stutMask,
-                                                           rhythmPhase, outLeds);
-        }
-    } else {
-        // Dim top panel buttons subtly during SHIFT
-        scalePanelGrid(outLeds, 0.22f);
-        applyAuthoritativeConsoleLeds(state, hud, outLeds);
-    }
-
-    // Signature 220 ms Mode-Select LED Sweep across BOTH the 27-key bed & top panel switches
-    // (consistent across SEL, SELECT, SHIFT + SELECT, and SHIFT + OP1..OP3)!
-    if (wipePhase_ > 0.001f) {
-        const float prog = 1.0f - wipePhase_;
-        for (size_t i = 0u; i < kNumWhiteKeys; ++i) {
-            float pos01 = static_cast<float>(i) * (1.0f / 15.0f);
-            if (model_ == KeyboardModel::CircuitLab) {
-                pos01 = static_cast<float>((i * 7u + 3u) & 15u) * (1.0f / 15.0f);
-            } else if (model_ == KeyboardModel::RhythmLab) {
-                pos01 = static_cast<float>(((i & 3u) * 4u) + (i >> 2u)) * (1.0f / 15.0f);
-            }
-            const float pulse = clampf(1.0f - absf(prog * 1.25f - pos01) * 4.2f, 0.0f, 1.0f);
-            outLeds.whiteKeyLeds[i] =
-                clampf(outLeds.whiteKeyLeds[i] + pulse * wipePhase_, 0.0f, 1.0f);
-        }
-        for (size_t i = 0u; i < kNumBlackKeys; ++i) {
-            const float pos01 = static_cast<float>(i) * (1.0f / 10.0f);
-            const float pulse = clampf(1.0f - absf(prog * 1.25f - pos01) * 4.0f, 0.0f, 1.0f);
-            outLeds.blackKeyLeds[i] =
-                clampf(outLeds.blackKeyLeds[i] + pulse * wipePhase_, 0.0f, 1.0f);
-        }
-        for (size_t slot = 0u; slot < 8u; ++slot) {
-            const float pos01 = static_cast<float>(slot) * (1.0f / 7.0f);
-            const float pulse =
-                clampf(1.0f - absf(prog * 1.25f - pos01) * 3.8f, 0.0f, 1.0f) * wipePhase_;
-            if (slot == 0u) {
-                maxPanelBtnLed(outLeds, ButtonId::OctMinus, pulse);
-            } else if (slot == 1u) {
-                maxPanelBtnLed(outLeds, ButtonId::OctPlus, pulse);
-            } else {
-                const size_t c = slot - 2u;
-                maxPanelBtnLed(outLeds, kPanelGridTop[c], pulse);
-                if (c < 4u) {
-                    maxPanelBtnLed(outLeds, kPanelGridBot[c], pulse * 0.85f);
-                }
-            }
-        }
-    }
-
-    if (hud.knobRate == KnobRate::Fine) {
-        setPanelBtnLed(outLeds, ButtonId::OctMinus, 1.0f);
-        setPanelBtnLed(outLeds, ButtonId::OctPlus, 0.15f);
-    } else if (hud.knobRate == KnobRate::Coarse) {
-        setPanelBtnLed(outLeds, ButtonId::OctMinus, 0.15f);
-        setPanelBtnLed(outLeds, ButtonId::OctPlus, 1.0f);
-    }
-    if (!hud.shiftHeld) {
-        if (!hasNonHomePageOpen(hud) && !hud.saveArmed) {
-            setPanelBtnLed(outLeds, ButtonId::Home, 1.0f);
-        } else if (hud.selPageOpen) {
-            setPanelBtnLed(outLeds, ButtonId::Sel, 1.0f);
-        }
-    }
 }
 
 } // namespace ruido

@@ -3,6 +3,7 @@
 #include "core/DspMath.h"
 #include "core/FilterModMath.h"
 #include "core/HudEnvelope.h"
+#include "core/KeyboardEngine.h"
 #include "core/KeyboardModelSpec.h"
 #include "core/LfoMath.h"
 #include "core/VoiceCircuit.h"
@@ -54,7 +55,6 @@ void stepAndComputePanelLeds(float dtSec, const LedInputContext& ctx, LedSmoothS
     const SavePageMode saveMode = ctx.hud.saveArmed ? ctx.hud.savePageMode : SavePageMode::Store;
     smooth.savePulse01 = evalSaveArmedPulse01(saveMode, smooth.animPhase);
 
-    const float pitchMode = ctx.state.global.pitchPressureMode ? 1.0f : 0.0f;
     const uint8_t stutMask = ctx.telemetry.stutterGateMask.load(std::memory_order_relaxed);
     float maxLfoDepth = 0.0f;
     size_t dominantLfoBankIdx = 0u;
@@ -65,7 +65,9 @@ void stepAndComputePanelLeds(float dtSec, const LedInputContext& ctx, LedSmoothS
         const VoiceCircuitState vc = evaluateVoiceCircuit(ctx.state, i, stutMask);
         const float lfoARaw = ctx.telemetry.lfoOutput[i].load(std::memory_order_relaxed);
         const float lfoBRaw = ctx.telemetry.lfoOutput[4u + i].load(std::memory_order_relaxed);
-        const float p = clampf(ctx.state.voicePressure[i], 0.0f, 1.0f);
+        const float rawP = clampf(ctx.state.voicePressure[i], 0.0f, 1.0f);
+        const float midiP = clampf(ctx.state.midi.voiceFilterMod[i], 0.0f, 1.0f);
+        const float p = (rawP > midiP) ? rawP : midiP;
 
         if (vp.lfoDepth > maxLfoDepth) {
             maxLfoDepth = vp.lfoDepth;
@@ -76,9 +78,9 @@ void stepAndComputePanelLeds(float dtSec, const LedInputContext& ctx, LedSmoothS
             dominantLfoBankIdx = 4u + i;
         }
         if (!vc.isMuted) {
-            const FilterMacroContext fltMacros = FilterMacroContext::fromKeyMod(ctx.state.keyMod);
+            const FilterMacroContext fltMacros = FilterMacroContext::fromControl(ctx.state);
             const ModulatedFilterParams flt =
-                computeLiveVoiceFilter(vp, p, pitchMode, lfoARaw, lfoBRaw, fltMacros);
+                computeLiveVoiceFilter(vp, p, lfoARaw, lfoBRaw, fltMacros);
             constexpr float kHpMinOct = cxLog2Pos(kFilterCutoffMinHz);
             constexpr float kLpMaxOct = cxLog2Pos(kFilterCutoffMaxHz);
             const float hpEng =
@@ -308,6 +310,105 @@ void applyUnassignedLedGlints(const LedSmoothState& smooth, LedState& ioLeds) no
             if (glint > dst) {
                 dst = glint;
             }
+        }
+    }
+}
+
+void KeyboardEngine::stepAndComputeKeyLeds(float dtSec, float animPhase,
+                                           const EngineControlState& state, const HudState& hud,
+                                           const EngineTelemetry& telemetry,
+                                           LedState& outLeds) noexcept {
+    constexpr float kModeWipeDurationSec = 0.220f;
+    if (wipePhase_ > 0.0f) {
+        wipePhase_ = clampf(wipePhase_ - dtSec * (1.0f / kModeWipeDurationSec), 0.0f, 1.0f);
+    }
+
+    const uint8_t stutMask = telemetry.stutterGateMask.load(std::memory_order_relaxed);
+    const float rhythmPhase = telemetry.rhythmPhase.load(std::memory_order_relaxed);
+    computeKeyboardModelRestLeds(model_, state, hud, outLeds.blackKeyLeds, outLeds.whiteKeyLeds);
+
+    // Pure-blinking `SAVE`/`DELETE` rule: while `saveArmed`, keyboard LEDs convey ONLY the blinking
+    // Scene target affordance (`Keys 9-12`) with zero other keybed state!
+    if (hud.saveArmed) {
+        return;
+    }
+
+    // TAP (`POLY`, Black 9) pulses on quarter notes in 3/3 RHYTHM LAB and whenever external MIDI
+    // Clock is connected (`hud.midiClockSynced`), reflecting current tempo across all models.
+    if (!hud.shiftHeld && (model_ == KeyboardModel::RhythmLab || hud.midiClockSynced)) {
+        const float clkPh = hud.midiClockSynced ? state.global.midiClockPhase01 : rhythmPhase;
+        outLeds.blackKeyLeds[kTapBlackKeyIdx] =
+            computeTapTempoBeatGlow(state, clkPh, hud.midiClockSynced);
+    }
+
+    if (!hud.shiftHeld) {
+        EffectiveInputBufs eff{};
+        buildEffectiveInput(eff);
+        if (state.global.masterRun && (eff.blackMask | eff.whiteMask) != 0u) {
+            const KeyboardInputView view{eff.blackHeld,  eff.whiteHeld, eff.blackPress,
+                                         eff.whitePress, eff.blackSeq,  eff.whiteSeq,
+                                         eff.blackMask,  eff.whiteMask, eff.muteHeld,
+                                         eff.soloHeld,   latch_,        config_};
+            keyboardModelOps(model_).choreographActiveLeds(view, animPhase, state, hud, stutMask,
+                                                           rhythmPhase, outLeds);
+        }
+    } else {
+        // Dim top panel buttons subtly during SHIFT
+        scalePanelGrid(outLeds, 0.22f);
+        applyAuthoritativeConsoleLeds(state, hud, outLeds);
+    }
+
+    // Signature 220 ms Mode-Select LED Sweep across BOTH the 27-key bed & top panel switches
+    // (consistent across SEL, SELECT, SHIFT + SELECT, and SHIFT + OP1..OP3)!
+    if (wipePhase_ > 0.001f) {
+        const float prog = 1.0f - wipePhase_;
+        for (size_t i = 0u; i < kNumWhiteKeys; ++i) {
+            float pos01 = static_cast<float>(i) * (1.0f / 15.0f);
+            if (model_ == KeyboardModel::CircuitLab) {
+                pos01 = static_cast<float>((i * 7u + 3u) & 15u) * (1.0f / 15.0f);
+            } else if (model_ == KeyboardModel::RhythmLab) {
+                pos01 = static_cast<float>(((i & 3u) * 4u) + (i >> 2u)) * (1.0f / 15.0f);
+            }
+            const float pulse = clampf(1.0f - absf(prog * 1.25f - pos01) * 4.2f, 0.0f, 1.0f);
+            outLeds.whiteKeyLeds[i] =
+                clampf(outLeds.whiteKeyLeds[i] + pulse * wipePhase_, 0.0f, 1.0f);
+        }
+        for (size_t i = 0u; i < kNumBlackKeys; ++i) {
+            const float pos01 = static_cast<float>(i) * (1.0f / 10.0f);
+            const float pulse = clampf(1.0f - absf(prog * 1.25f - pos01) * 4.0f, 0.0f, 1.0f);
+            outLeds.blackKeyLeds[i] =
+                clampf(outLeds.blackKeyLeds[i] + pulse * wipePhase_, 0.0f, 1.0f);
+        }
+        for (size_t slot = 0u; slot < 8u; ++slot) {
+            const float pos01 = static_cast<float>(slot) * (1.0f / 7.0f);
+            const float pulse =
+                clampf(1.0f - absf(prog * 1.25f - pos01) * 3.8f, 0.0f, 1.0f) * wipePhase_;
+            if (slot == 0u) {
+                maxPanelBtnLed(outLeds, ButtonId::OctMinus, pulse);
+            } else if (slot == 1u) {
+                maxPanelBtnLed(outLeds, ButtonId::OctPlus, pulse);
+            } else {
+                const size_t c = slot - 2u;
+                maxPanelBtnLed(outLeds, kPanelGridTop[c], pulse);
+                if (c < 4u) {
+                    maxPanelBtnLed(outLeds, kPanelGridBot[c], pulse * 0.85f);
+                }
+            }
+        }
+    }
+
+    if (hud.knobRate == KnobRate::Fine) {
+        setPanelBtnLed(outLeds, ButtonId::OctMinus, 1.0f);
+        setPanelBtnLed(outLeds, ButtonId::OctPlus, 0.15f);
+    } else if (hud.knobRate == KnobRate::Coarse) {
+        setPanelBtnLed(outLeds, ButtonId::OctMinus, 0.15f);
+        setPanelBtnLed(outLeds, ButtonId::OctPlus, 1.0f);
+    }
+    if (!hud.shiftHeld) {
+        if (!hasNonHomePageOpen(hud) && !hud.saveArmed) {
+            setPanelBtnLed(outLeds, ButtonId::Home, 1.0f);
+        } else if (hud.selPageOpen) {
+            setPanelBtnLed(outLeds, ButtonId::Sel, 1.0f);
         }
     }
 }

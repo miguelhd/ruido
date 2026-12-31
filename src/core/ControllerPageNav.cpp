@@ -32,11 +32,13 @@ void RuidoController::performFactoryReset() noexcept {
     state_ = EngineControlState::makeDefault();
     state_.global.masterTrim = masterPot_;
     hud_.config = GlobalConfigState{};
+    hud_.midiConfigCursor = 0u;
     hud_.keyboardModel = KeyboardModel::LiveMixer;
     hud_.homeTarget = HomeTarget::Frequency;
     midiClock_.reset();
     midiNotes_.reset();
     midiNotes_.syncConfig(hud_.config);
+    resetMidiControlState();
     keyboard_.reset();
     keyboard_.syncConfig(hud_.config);
     looper_.clear();
@@ -51,7 +53,7 @@ void RuidoController::performFactoryReset() noexcept {
     settingsDirty_ = true;
     livePatchDirty_ = true;
     (void)syncClockState();
-    keyboard_.evaluate(state_, hud_);
+    evaluateCombinedKeybed();
     publishState();
 }
 
@@ -63,6 +65,7 @@ void RuidoController::performCleanInit() noexcept {
     state_.global.monoCollapse = keepMono;
     hud_.keyboardModel = KeyboardModel::LiveMixer;
     hud_.homeTarget = HomeTarget::Frequency;
+    resetMidiControlState();
     keyboard_.reset();
     keyboard_.syncConfig(hud_.config);
     looper_.clear();
@@ -77,7 +80,7 @@ void RuidoController::performCleanInit() noexcept {
     settingsDirty_ = true;
     livePatchDirty_ = true;
     (void)syncClockState();
-    keyboard_.evaluate(state_, hud_);
+    evaluateCombinedKeybed();
     publishState();
 }
 
@@ -106,6 +109,7 @@ void RuidoController::clearKnobFocus() noexcept {
     hud_.focusedKnob = kNoFocusedKnob;
     knobFocusMask_ = 0u;
     knobTurnHoldQ8_.fill(0u);
+    midiCcAdjustHoldQ8_.fill(0u);
     syncFocusedColumnMask();
 }
 
@@ -129,20 +133,103 @@ void RuidoController::recordKnobFocus(uint8_t knobIndex) noexcept {
 void RuidoController::syncFocusedColumnMask() noexcept {
     uint8_t mask = knobFocusMask_;
     if (!hud_.shiftHeld && !hud_.saveArmed && isPerOscKnobBank(hud_.knobBank)) {
-        const uint16_t exprWhite = static_cast<uint16_t>(hud_.heldWhiteMask & 0x0FFFu);
+        const uint16_t exprWhite = hud_.heldWhiteMask;
         mask |= static_cast<uint8_t>((exprWhite & 0x0Fu) | ((exprWhite >> 4u) & 0x0Fu) |
-                                     ((exprWhite >> 8u) & 0x0Fu));
+                                     ((exprWhite >> 8u) & 0x0Fu) | ((exprWhite >> 12u) & 0x0Fu));
+        mask |= midiKeybed_.heldVoiceColumnMask();
     }
     hud_.focusedColumnMask = static_cast<uint8_t>(mask & 0x0Fu);
+    syncActiveAdjustMask();
+}
+
+void RuidoController::clearMidiPeekState() noexcept {
+    midiPeekActive_ = false;
+    midiPunchToastHold_ = false;
+    savedMidiPunchKind_ = KeyPunchKind::None;
+    savedMidiPunchVal_ = 0.0f;
+    savedMidiPunchVoice_ = 0u;
+    midiPeekSave_ = {};
+}
+
+bool RuidoController::isMidiHudWakeBlocked() const noexcept {
+    if (keyboard_.isPhysicalShiftHeld() || hud_.saveArmed || hud_.configPageOpen) {
+        return true;
+    }
+    return hud_.recPageOpen &&
+           (looper_.state() == KeyLoopState::Recording || looper_.state() == KeyLoopState::Overdub);
+}
+
+void RuidoController::beginMidiPeekIfOpen() noexcept {
+    if (isMidiHudWakeBlocked()) {
+        return;
+    }
+    if (!midiPeekActive_ && (anyPageOpen() || latchedHudMode_ != HudMode::None)) {
+        midiPeekSave_.homeTarget = hud_.homeTarget;
+        midiPeekSave_.latchedHudMode = latchedHudMode_;
+        midiPeekSave_.latchedButton = latchedButton_;
+        midiPeekSave_.fxVoiceFocus = hud_.fxVoiceFocus;
+        midiPeekSave_.lfoVoiceFocus = hud_.lfoVoiceFocus;
+        midiPeekSave_.freqPageOpen = hud_.freqPageOpen;
+        midiPeekSave_.fxPageOpen = hud_.fxPageOpen;
+        midiPeekSave_.panPageOpen = hud_.panPageOpen;
+        midiPeekSave_.lfoPageOpen = hud_.lfoPageOpen;
+        midiPeekSave_.editPageOpen = hud_.editPageOpen;
+        midiPeekSave_.selPageOpen = hud_.selPageOpen;
+        midiPeekSave_.seqPageOpen = hud_.seqPageOpen;
+        midiPeekSave_.arpPageOpen = hud_.arpPageOpen;
+        midiPeekSave_.recPageOpen = hud_.recPageOpen;
+        midiPeekActive_ = true;
+    }
+    if (midiPeekActive_) {
+        hud_.freqPageOpen = hud_.fxPageOpen = hud_.panPageOpen = false;
+        hud_.lfoPageOpen = hud_.editPageOpen = hud_.selPageOpen = false;
+        hud_.seqPageOpen = hud_.arpPageOpen = hud_.recPageOpen = false;
+        latchedHudMode_ = HudMode::None;
+        latchedButton_ = ButtonId::Count;
+    }
+}
+
+void RuidoController::endMidiPeekAndRestore() noexcept {
+    if (!midiPeekActive_) {
+        return;
+    }
+    const MidiPeekSaveState saved = midiPeekSave_;
+    clearMidiPeekState();
+    hud_.homeTarget = saved.homeTarget;
+    hud_.fxVoiceFocus = saved.fxVoiceFocus;
+    hud_.lfoVoiceFocus = saved.lfoVoiceFocus;
+    hud_.freqPageOpen = saved.freqPageOpen;
+    hud_.fxPageOpen = saved.fxPageOpen;
+    hud_.panPageOpen = saved.panPageOpen;
+    hud_.lfoPageOpen = saved.lfoPageOpen;
+    hud_.editPageOpen = saved.editPageOpen;
+    hud_.selPageOpen = saved.selPageOpen;
+    hud_.seqPageOpen = saved.seqPageOpen;
+    hud_.arpPageOpen = saved.arpPageOpen;
+    hud_.recPageOpen = saved.recPageOpen;
+    if (hud_.selPageOpen) {
+        ++hud_.selWakeSeq;
+    }
+    latchedHudMode_ = saved.latchedHudMode;
+    latchedButton_ = saved.latchedButton;
+    restoreLatchedFields();
+    clearKnobFocus();
+    if (latchedHudMode_ != HudMode::None) {
+        env_.latchPage();
+    }
 }
 
 void RuidoController::resetPageNav() noexcept {
+    clearMidiPeekState();
     selectTickAccum_ = targetTickAccum_ = lfoRateTickAccum_ = configTickAccum_ = 0;
     freqTickAccum_.fill(0);
     closeAllPages();
     hud_.saveArmed = false;
-    if (!hud_.rateHoldActive || (hud_.capsuleToast != CapsuleToastKind::Fine &&
-                                 hud_.capsuleToast != CapsuleToastKind::Coarse)) {
+    const bool keepRatePill =
+        hud_.rateHoldActive && (hud_.capsuleToast == CapsuleToastKind::Fine ||
+                                hud_.capsuleToast == CapsuleToastKind::Coarse);
+    const bool keepShiftPill = hud_.midiShiftHeld && hud_.capsuleToast == CapsuleToastKind::Shift;
+    if (!keepRatePill && !keepShiftPill) {
         triggerCapsuleToast(CapsuleToastKind::None);
     }
     clearKnobFocus();
@@ -188,13 +275,14 @@ void RuidoController::latchKnobEdit(KnobBankMode bank, HudMode mode, uint8_t kno
     dismissedByHome_ = false;
     if (hud_.knobBank != bank) {
         knobTurnHoldQ8_.fill(0u);
+        midiCcAdjustHoldQ8_.fill(0u);
     }
     hud_.knobBank = bank;
     hud_.focusedVoice = static_cast<uint8_t>(voiceIdx & 3u);
     latchedHudMode_ = mode;
     hud_.mode = mode;
     recordKnobFocus(knobIdx);
-    env_.latchPage();
+    env_.triggerToast(kHudToastHoldSec);
 }
 
 void RuidoController::restoreLatchedFields() noexcept {
@@ -211,7 +299,7 @@ void RuidoController::restoreLatchedFields() noexcept {
 }
 
 void RuidoController::restoreOrDissolveHud() noexcept {
-    if (keyboard_.isShiftHeld()) {
+    if (keyboard_.isPhysicalShiftHeld()) {
         dismissedByHome_ = false;
         const bool keepRecLoopView = isRecLoopStayingOnShift(hud_);
         hud_.knobBank = keepRecLoopView ? baseKnobBank() : KnobBankMode::None;
@@ -263,6 +351,14 @@ void RuidoController::restoreOrDissolveHud() noexcept {
             if (hud_.activePunch == KeyPunchKind::VoiceFormant) {
                 hud_.focusedVoice = hud_.activePunchVoice & 3u;
             }
+            if (!anyPageOpen() && hud_.activePunch == KeyPunchKind::VoiceCut &&
+                hud_.config.muteMode == KeySwitchMode::Latching) {
+                savedMidiPunchKind_ = KeyPunchKind::VoiceCut;
+                savedMidiPunchVoice_ = static_cast<uint8_t>(hud_.activePunchVoice & 3u);
+                savedMidiPunchVal_ = hud_.activePunchValue;
+                midiPunchToastHold_ = true;
+                recordKnobFocus(savedMidiPunchVoice_);
+            }
             hud_.knobBank = anyPageOpen()
                                 ? baseKnobBank()
                                 : knobBankForKeyPunch(hud_.activePunch, KnobBankMode::Frequency);
@@ -272,9 +368,16 @@ void RuidoController::restoreOrDissolveHud() noexcept {
         }
     }
     if ((hud_.mode == HudMode::MasterTempo || hud_.mode == HudMode::KeyHold ||
-         hud_.mode == HudMode::SnapshotSlot) &&
+         hud_.mode == HudMode::SnapshotSlot ||
+         (hud_.mode == HudMode::KeyboardPlay && midiPunchToastHold_)) &&
         env_.holdRemainingSec > 0.0f) {
-        hud_.knobBank = anyPageOpen() ? baseKnobBank() : KnobBankMode::None;
+        if (hud_.mode != HudMode::KeyboardPlay) {
+            hud_.knobBank = anyPageOpen() ? baseKnobBank() : KnobBankMode::None;
+        }
+        return;
+    }
+    if (midiPeekActive_) {
+        endMidiPeekAndRestore();
         return;
     }
     hud_.knobBank = baseKnobBank();
@@ -315,7 +418,7 @@ void RuidoController::onButtonEvent(ButtonId button, bool pressed) noexcept {
         if (!nowRateHeld) {
             knobTurnedDuringRateHold_ = false;
         }
-        if (keyboard_.isShiftHeld()) {
+        if (keyboard_.isPhysicalShiftHeld()) {
             const bool keepRecLoopView = isRecLoopStayingOnShift(hud_);
             hud_.knobBank = keepRecLoopView ? baseKnobBank() : KnobBankMode::None;
             hud_.mode = (hud_.arpPageOpen && hud_.shiftFocus == ShiftFocus::Undo)
@@ -334,6 +437,13 @@ void RuidoController::onButtonEvent(ButtonId button, bool pressed) noexcept {
         }
         return;
     }
+
+    if (midiPeekActive_) {
+        endMidiPeekAndRestore();
+    }
+    clearMidiAdjustHolds();
+    midiPunchToastHold_ = false;
+    savedMidiPunchKind_ = KeyPunchKind::None;
 
     if (keyboard_.isShiftHeld()) {
         if (button == ButtonId::Arp) {
@@ -426,7 +536,9 @@ void RuidoController::onButtonEvent(ButtonId button, bool pressed) noexcept {
 
     if (button == ButtonId::PlayStop) {
         state_.global.masterRun = !state_.global.masterRun;
-        if (state_.global.masterRun && hud_.capsuleToast == CapsuleToastKind::PressPlay) {
+        midiPressPlayQuietSec_ = 0.0f;
+        midiPressPlayArmed_ = false;
+        if (hud_.capsuleToast == CapsuleToastKind::PressPlay) {
             triggerCapsuleToast(CapsuleToastKind::None);
         }
         if (anyPageOpen() || hud_.saveArmed) {
@@ -475,7 +587,8 @@ void RuidoController::onButtonEvent(ButtonId button, bool pressed) noexcept {
         dismissedByHome_ = true;
         setLatchedPage(HudMode::None, ButtonId::Count);
         if (momentaryHeld) {
-            if (!keyboard_.anyKeyHeld() && !hud_.scopeFrozen && hud_.rateHoldActive) {
+            if (!keyboard_.anyKeyHeld() && !midiKeybed_.anyNoteHeld() && !hud_.scopeFrozen &&
+                hud_.rateHoldActive) {
                 hud_.knobBank = KnobBankMode::Frequency;
                 hud_.mode = HudMode::KnobRate;
                 env_.holdRemainingSec = 0.0f;
@@ -519,7 +632,8 @@ void RuidoController::onButtonEvent(ButtonId button, bool pressed) noexcept {
             hud_.saveArmed = false;
             setLatchedPage(HudMode::None, ButtonId::Count);
             if (keys_.isAnyMomentaryHudHoldActive(hud_.scopeFrozen)) {
-                if (!keyboard_.anyKeyHeld() && !hud_.scopeFrozen && hud_.rateHoldActive) {
+                if (!keyboard_.anyKeyHeld() && !midiKeybed_.anyNoteHeld() && !hud_.scopeFrozen &&
+                    hud_.rateHoldActive) {
                     hud_.knobBank = KnobBankMode::Frequency;
                     hud_.mode = HudMode::KnobRate;
                     env_.holdRemainingSec = 0.0f;

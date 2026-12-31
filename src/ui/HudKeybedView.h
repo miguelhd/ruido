@@ -18,25 +18,14 @@ void formatKeybedTopHeader(const HudState& hud, char* leftMain, size_t leftMainC
                            bool& outShowBar, float& outBarNorm,
                            bool* outShowSceneDots = nullptr) noexcept;
 
-// Shared physical FM-1 Two-Bay (`20 + 7`) keybed & mode-carousel layout constants:
+// Shared physical FM-1 Two-Bay (`20 + 7`) keybed diagram layout constants:
 //  - Left 20-Pad Analog Pressure Bay (`x = 7.0 .. 166.5`): `OP1..GLO` + `Keys 1-12` (`4 · 4 · 4`)
 //  - Right 7-Switch Digital Bay (`x = 170.5 .. 233.0`): `HOLD, TAP, SHIFT` + `MUTE 1-4`
-inline constexpr int kKeybedCarouselArrowLeftX = 18;
-inline constexpr int kKeybedCarouselArrowRightX = 222;
-inline constexpr int kKeybedCarouselArrowY = 34;
-inline constexpr int kKeybedCarouselTitleY = 33;
 inline constexpr float kKeybedDiagramTopY = 92.0f;
 inline constexpr float kKeybedBracketOverhangX = 3.2f;
 inline constexpr float kKeybedBracketTickTopY = 167.4f;
 inline constexpr float kKeybedBracketY = 170.0f;
 inline constexpr int kKeybedBracketLabelY = 175;
-inline constexpr int kHudTopSubtitleY = 35;
-inline constexpr uint8_t kHudTopSubtitleLum = 158u;
-inline constexpr int kKeybedFooterSingleY = 206;
-inline constexpr int kKeybedFooterLine1Y = 202;
-inline constexpr int kKeybedFooterLine2Y = 217;
-inline constexpr uint8_t kKeybedFooterLine1Lum = 148u;
-inline constexpr uint8_t kKeybedFooterLine2Lum = 122u;
 
 inline constexpr float whiteKeyDiagramCenterX(size_t whiteIdx) noexcept {
     return (whiteIdx < kMuteWhiteKeyBase)
@@ -103,7 +92,6 @@ class HudKeybedView {
     float brightnessScale() const noexcept;
 
     void update(float dtClamped, const EngineControlState& control, const HudState& rawHud,
-                const std::array<float, kNumOscillators>& voicePeak, uint8_t stutterGateMask,
                 float rhythmPhase01 = 0.0f) noexcept;
 
     void compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t alpha8, const HudState& frameHud,

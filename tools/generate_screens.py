@@ -127,6 +127,9 @@ def ensure_capture_binary(force_rebuild: bool = False) -> pathlib.Path:
                 cxx,
                 "-std=c++17",
                 "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
                 "-fno-exceptions",
                 "-fno-rtti",
                 "-fno-math-errno",
@@ -299,17 +302,35 @@ def load_screens(spec_path: pathlib.Path, filters: list[str]) -> list[dict[str, 
     return matched
 
 
+def filter_non_gitignored(paths: list[pathlib.Path]) -> list[pathlib.Path]:
+    existing = [p for p in paths if p.exists()]
+    if not existing:
+        return []
+    rels = [str(p.relative_to(ROOT)) for p in existing]
+    res = subprocess.run(
+        ["git", "check-ignore", *rels],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode not in (0, 1):
+        return existing
+    ignored = {ln.strip() for ln in res.stdout.splitlines() if ln.strip()}
+    return [p for p, rel in zip(existing, rels) if rel not in ignored]
+
+
 def audit_doc_references(out_dir: pathlib.Path) -> list[str]:
     errors: list[str] = []
     ref_re = re.compile(r"(?:docs/)?assets/screens/(?:240x240/)?[A-Za-z0-9._-]+\.png")
-    candidates = [
-        ROOT / "fmhub.json",
-        ROOT / "README.md",
-        *sorted((ROOT / "docs").glob("*.md")),
-    ]
+    candidates = filter_non_gitignored(
+        [
+            ROOT / "fmhub.json",
+            ROOT / "README.md",
+            *sorted((ROOT / "docs").glob("*.md")),
+        ]
+    )
     for doc in candidates:
-        if not doc.exists():
-            continue
         txt = doc.read_text(encoding="utf-8")
         for m in ref_re.finditer(txt):
             rel = m.group(0)

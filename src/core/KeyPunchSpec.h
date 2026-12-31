@@ -55,7 +55,7 @@ inline constexpr size_t kNumKeyPunchKinds = static_cast<size_t>(KeyPunchKind::Co
 inline constexpr std::array<KeyPunchSpec, kNumKeyPunchKinds> kKeyPunchSpecs = {{
     {KeyPunchKind::None, KnobBankMode::None, PunchBarKind::None, PunchReadoutKind::ModelPreview,
      false, ""},
-    {KeyPunchKind::SpotlightSolo, KnobBankMode::Frequency, PunchBarKind::None,
+    {KeyPunchKind::SpotlightSolo, KnobBankMode::Amplitude, PunchBarKind::None,
      PunchReadoutKind::SoloState, true, "SOLO"},
     {KeyPunchKind::OverloadSurge, KnobBankMode::Amplitude, PunchBarKind::Unit01,
      PunchReadoutKind::Percent, false, "DRIVE"},
@@ -71,7 +71,7 @@ inline constexpr std::array<KeyPunchSpec, kNumKeyPunchKinds> kKeyPunchSpecs = {{
      PunchReadoutKind::Percent, false, "SPREAD"},
     {KeyPunchKind::StasisFreeze, KnobBankMode::Frequency, PunchBarKind::None,
      PunchReadoutKind::Holding, false, "FREEZE"},
-    {KeyPunchKind::VoiceCut, KnobBankMode::Frequency, PunchBarKind::None,
+    {KeyPunchKind::VoiceCut, KnobBankMode::Amplitude, PunchBarKind::None,
      PunchReadoutKind::MuteState, true, "MUTE"},
     {KeyPunchKind::VoiceFormant, KnobBankMode::VoiceFilter, PunchBarKind::Unit01,
      PunchReadoutKind::Percent, true, "FILTER"},

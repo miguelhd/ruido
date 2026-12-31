@@ -27,11 +27,15 @@ RUIDO_ALWAYS_INLINE void stepMidiVoiceEnvelope(float subDtSec, bool stoppedSilen
         return;
     }
     if ((ioAttackMask & vBit) != 0u) {
-        const float atk = 1.0f - fastExpNeg(subDtSec * (1.0f / 0.0014f));
-        ioVcaEnv += (peakLevel * 1.28f - ioVcaEnv) * atk;
         if (ioVcaEnv >= peakLevel) {
-            ioVcaEnv = peakLevel;
             ioAttackMask &= static_cast<uint8_t>(~vBit);
+        } else {
+            const float atk = 1.0f - fastExpNeg(subDtSec * (1.0f / 0.0014f));
+            ioVcaEnv += (peakLevel * 1.28f - ioVcaEnv) * atk;
+            if (ioVcaEnv >= peakLevel) {
+                ioVcaEnv = peakLevel;
+                ioAttackMask &= static_cast<uint8_t>(~vBit);
+            }
         }
     } else if ((gateHeldMask & vBit) != 0u && (pingMask & vBit) == 0u) {
         const float trk = 1.0f - fastExpNeg(subDtSec * (1.0f / 0.008f));
@@ -92,9 +96,10 @@ class DroneEngineCore {
     void attachFilterCoProcessor(VoiceFilterCoProcessor* coProc) noexcept { coProc_ = coProc; }
 
     void snapParametersToLatest(EngineSharedBuses& buses) noexcept;
+    void drainInFlightSpan() noexcept;
 
-    void processBlock(EngineSharedBuses& buses, float* outLeft, float* outRight,
-                      size_t numFrames) noexcept;
+    void processBlock(EngineSharedBuses& buses, float* outLeft, float* outRight, size_t numFrames,
+                      bool keepTailInFlight = false) noexcept;
 
   private:
     struct VoiceSmoothers {
@@ -149,8 +154,8 @@ class DroneEngineCore {
                            const std::array<float, kNumOscillators>& startGainR,
                            const std::array<float, kNumOscillators>& endGainR,
                            const std::array<float, kNumOscillators>& startScope,
-                           const std::array<float, kNumOscillators>& endScope,
-                           bool heavyCore1PreFilter, bool& outCoProcHandled) noexcept;
+                           const std::array<float, kNumOscillators>& endScope, uint8_t c1LoadTier,
+                           bool& outCoProcHandled) noexcept;
     void mixAndFlushCompletedSpan(const InFlightFilterSpan& span, EngineSharedBuses& buses,
                                   float* outLeft, float* outRight,
                                   std::array<float, kNumOscillators>& blockVoicePeak,
@@ -185,8 +190,6 @@ class DroneEngineCore {
     std::array<float, kNumOscillators> prevGainL_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, kNumOscillators> prevGainR_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, kNumOscillators> prevScopeScale_{0.0f, 0.0f, 0.0f, 0.0f};
-    std::array<float, kNumOscillators> prevOscSamples_{0.0f, 0.0f, 0.0f, 0.0f};
-    std::array<float, kNumOscillators> prevCapRamp_{0.0f, 0.0f, 0.0f, 0.0f};
     float prevRunScale_ = 1.0f;
     float prevMasterTrim_ = 0.85f;
     bool prevExactMono_ = false;
@@ -195,7 +198,6 @@ class DroneEngineCore {
     CriticallyDampedSmoother masterTrimSmoother_{};
     OnePoleSmoother monoMixSmoother_{};   // 0.0 = Stereo (POLY), 1.0 = Dual-Mono (MONO)
     OnePoleSmoother masterRunSmoother_{}; // 0.0 = Muted (STOP), 1.0 = Active (PLAY)
-    OnePoleSmoother pitchModeSmoother_{}; // 0.0 = MS-20 Filter/LPG, 1.0 = Pitch Bend
     OnePoleSmootherBank<7>
         punchBusSmoothers_{}; // [0..6] surge, dubLpf, spatial, ring, sync, scrm, hpf
     const EngineControlState* lastControlPtr_ = nullptr;
@@ -225,8 +227,11 @@ class DroneEngineCore {
     alignas(kHwCacheLineBytes) std::array<VoiceFilterCoProcessor::VoiceSpanBuffer, 2> spanSub_{};
     alignas(kHwCacheLineBytes) std::array<std::array<StereoFrame, kOversampleFactor>,
                                           kMaxFilterSpanFrames> osStereoSpan_{};
+    std::array<SchmittOscillatorBank::CapRampSpan, kNumOscillators> capRampScratch_{};
+    std::array<uint16_t, kMaxFilterSpanFrames> spanSubRisingScratch_{};
     std::array<InFlightFilterSpan, 2> spanMeta_{};
     size_t inFlightMetaIdx_ = 0u;
+    size_t streamSpanSlot_ = 0u;
     bool hasInFlightSpan_ = false;
 };
 

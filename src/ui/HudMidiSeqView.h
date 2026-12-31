@@ -24,12 +24,10 @@ class HudMidiSeqView {
                (hud.seqPageOpen || (hud.mode == HudMode::MidiSeq && hud.opacity >= 0.99f));
     }
 
-    void update(float dtClamped, const EngineControlState& control, const HudState& hud,
-                float rhythmPhase01) noexcept;
+    void update(float dtClamped, const HudState& hud, float rhythmPhase01) noexcept;
 
     void compositeStrip(int y0, int y1, uint8_t* lumBuf, uint8_t uiAlpha8, uint8_t vizAlpha8,
-                        const EngineControlState& control, const HudState& hud,
-                        CoProcYieldFn coProcYield = nullptr) const noexcept;
+                        const HudState& hud, CoProcYieldFn coProcYield = nullptr) const noexcept;
 
     float phase() const noexcept { return phase_; }
     bool hasResidualPhase() const noexcept { return phase_ > 0.002f; }

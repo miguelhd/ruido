@@ -7,7 +7,9 @@
 #include "core/KeyboardEngine.h"
 #include "core/LedEngine.h"
 #include "core/MidiClock.h"
+#include "core/MidiKeybedEngine.h"
 #include "core/MidiNoteEngine.h"
+#include "core/MidiOutEngine.h"
 #include "core/ModifierTracker.h"
 #include "core/Parameters.h"
 #include "core/SnapshotBank.h"
@@ -62,14 +64,22 @@ class RuidoController {
     // across TRS MIDI In, USB-C MIDI, and BLE-MIDI. Non-destructive: never dirties saved Scenes.
     void onMidiMessage(uint8_t statusByte, uint8_t data1, uint8_t data2) noexcept;
 
-    // Channel filter query (`MIDI CHANNEL IN`: `OMNI` or `CH 1..16`) for incoming MIDI messages.
+    // Channel filter query (`Main Channel`: `OMNI` or `CH 1..16`) for incoming MIDI messages.
     bool acceptsMidiChannel(uint8_t statusByte) const noexcept {
         return ruido::acceptsMidiChannel(hud_.config.midiChannel, statusByte);
+    }
+
+    // Channel filter query (`Macro Channel`: `OFF` or `CH 1..16`, default `CH 16`).
+    bool acceptsMidiKeybedChannel(uint8_t statusByte) const noexcept {
+        return ruido::isMidiKeybedChannel(hud_.config.midiKeybedChannel, statusByte);
     }
 
     // Advance 150 ms HUD envelope, MIDI clock timeout & refresh all 42 varibright PWM LED levels.
     void tick(float dtSec, const EngineTelemetry& telemetry,
               void (*coProcYield)() noexcept = nullptr) noexcept;
+
+    // Drain coalesced 3-byte MIDI 1.0 parameter CC messages (`0` when idle or `MIDI Out = OFF`).
+    uint32_t popMidiOutPacked() noexcept { return midiOut_.popPacked(); }
 
     const EngineControlState& state() const noexcept { return state_; }
 
@@ -109,6 +119,45 @@ class RuidoController {
     }
 
   private:
+    static constexpr uint8_t kIdleRecatch10msThresh = 40u; // 0.40 s idle window
+    static constexpr int32_t kIdleRecatchWiperGap = 8;     // > 8 counts after idle -> page uncatch
+
+    struct MidiPeekSaveState {
+        HomeTarget homeTarget = HomeTarget::Frequency;
+        HudMode latchedHudMode = HudMode::None;
+        ButtonId latchedButton = ButtonId::Count;
+        uint8_t fxVoiceFocus = 0u;
+        uint8_t lfoVoiceFocus = 0u;
+        bool freqPageOpen = false;
+        bool fxPageOpen = false;
+        bool panPageOpen = false;
+        bool lfoPageOpen = false;
+        bool editPageOpen = false;
+        bool selPageOpen = false;
+        bool seqPageOpen = false;
+        bool arpPageOpen = false;
+        bool recPageOpen = false;
+    };
+
+    struct FxMorphResetState {
+        KeyboardModState mod{};
+        std::array<float, kNumOscillators> voicePressure{0.0f, 0.0f, 0.0f, 0.0f};
+        std::array<float, kNumOscillators> voiceFilterMod{0.0f, 0.0f, 0.0f, 0.0f};
+        float ccFilterScream = 0.0f;
+        float ccHighPassSweep = 0.0f;
+        float ccLowPassDrop = 0.0f;
+        float punchStartVal = 0.0f;
+        float remSec = 0.0f;
+        KeyPunchKind punchKind = KeyPunchKind::None;
+        uint8_t punchVoice = 0u;
+        uint8_t ccScream7 = 0u;
+        uint8_t ccHpf7 = 0u;
+        uint8_t ccLpf7 = 0u;
+        std::array<uint8_t, MidiKeybedEngine::kNumGridPads> kbCcVal7{};
+    };
+
+    static constexpr size_t kNumMidiPickupSlots = 144u; // 0..127 Main CCs + 128..143 CH16 LFO B
+
     KnobBankMode baseKnobBank() const noexcept;
     bool anyPageOpen() const noexcept {
         return hud_.freqPageOpen || hud_.fxPageOpen || hud_.panPageOpen || hud_.lfoPageOpen ||
@@ -141,6 +190,53 @@ class RuidoController {
     bool tryInterceptSaveBlackKey(BlackKeyId key, bool active) noexcept;
     void commitOrDeferKeyboardChange() noexcept;
     void applyKeyboardPerformanceChange() noexcept;
+    void evaluateCombinedKeybed() noexcept;
+    void effectiveSnapKeys(std::array<bool, kNumSnapshots>& outHeld,
+                           std::array<float, kNumSnapshots>& outPress) const noexcept;
+    void resetMidiControlState() noexcept;
+    bool isMidiHudWakeBlocked() const noexcept;
+    void beginMidiPeekIfOpen() noexcept;
+    void endMidiPeekAndRestore() noexcept;
+    void clearMidiPeekState() noexcept;
+    bool handleSynthMidiCc(uint8_t cc, uint8_t value) noexcept;
+    bool handleMidiLfoBCc(uint8_t cc, uint8_t value) noexcept;
+    bool handleMidiKeybedMacroCc(uint8_t cc, uint8_t value) noexcept;
+    bool handleMidiConsoleSwitch(uint8_t swIdx, bool fromCc, bool high) noexcept;
+    void releaseAllMidiConsoleSwitches() noexcept;
+    bool anyMidiConsoleHudHoldActive(bool includeLatchSwitch) const noexcept;
+    void uncatchPatchMidiCcs(int16_t keepSlot = -1) noexcept;
+    void uncatchOverlayMidiCcs() noexcept;
+    void uncatchKeybedMacroCcs(uint64_t mask = ~0ULL) noexcept;
+    bool tryPickupMidiCc(size_t slot, uint8_t incoming7, uint8_t target7) noexcept;
+    bool tryPickupKeybedCc(size_t gridIdx, uint8_t incoming7, uint8_t target7) noexcept;
+    uint8_t encodeLiveSynthCcTarget7(size_t slot) const noexcept;
+    uint8_t encodeDisplayedSynthCcTarget7(size_t slot, uint8_t incoming7) const noexcept;
+    float evalGlobalFilterEdgeHz(bool isHpf, float overlay01 = -1.0f) const noexcept;
+    void clearMidiAdjustHolds() noexcept {
+        midiCcAdjustHoldQ8_.fill(0u);
+        macroAdjustHoldQ8_ = 0u;
+    }
+    void recordMidiCcAdjust(KnobBankMode bank, uint8_t knobCol) noexcept;
+    void syncActiveAdjustMask() noexcept;
+    void wakeUncaughtSynthCcHud(size_t slot) noexcept;
+    void wakeKeybedMacroCcHud(size_t gridIdx) noexcept;
+    bool checkOverlayMidiCcPickup(uint8_t statusByte, uint8_t cc, uint8_t val7) noexcept;
+    void stepMidiPickupHud(float dtSec) noexcept;
+    bool handleSynthProgramChange(uint8_t program) noexcept;
+    void wakeSynthCcHud(HudMode mode, KnobBankMode bank, uint8_t voiceIdx,
+                        uint8_t knobCol) noexcept;
+    void wakeMidiPunchHud(KeyPunchKind punch, KnobBankMode bank, uint8_t voiceIdx, float punchVal,
+                          uint8_t knobCol) noexcept;
+    void wakeMidiNoteEngineCcHud(uint8_t statusByte, uint8_t cc, uint8_t val7) noexcept;
+    void triggerFxMorphReset() noexcept;
+    bool stepFxMorphReset(float dtSec) noexcept;
+    float fxMorphResetWeight01() const noexcept;
+    uint8_t fxMorphResetWeightQ8() const noexcept;
+    void applyFxMorphResetToKeyMod() noexcept;
+    void applyFxMorphResetToMidi() noexcept;
+    uint8_t effectiveKeybedMacroCc7(size_t gridIdx) const noexcept;
+    uint8_t effectivePerfOverlayCc7(uint8_t cc) const noexcept;
+    void clearPerfOverlayMorphSlot(uint8_t cc) noexcept;
     void syncModifierHud() noexcept;
     void restoreOrDissolveHud() noexcept;
     void clearKnobFocus() noexcept;
@@ -166,9 +262,37 @@ class RuidoController {
     AutoPatchEngine autoPatch_{};
     MidiClockTracker midiClock_{};
     MidiNoteEngine midiNotes_{};
+    MidiKeybedEngine midiKeybed_{};
+    MidiOutEngine midiOut_{};
+    MidiPeekSaveState midiPeekSave_{};
+    FxMorphResetState fxReset_{};
     ModifierKeyTracker keys_{};
     HudEnvelopeTracker env_{};
     LedSmoothState ledSmooth_{};
+    std::array<float, kNumOscillators> midiPitchAnchorHz_{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, kNumOscillators> midiFineSemis_{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, kNumOscillators> midiLastSetHz_{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<uint8_t, kNumMidiPickupSlots> midiCcLastWiper_{};
+    std::array<uint8_t, kNumMidiPickupSlots> midiCcGhostHoldQ8_{};
+    std::array<uint8_t, kNumMidiPickupSlots> midiCcCatchCondenseQ8_{};
+    std::array<uint8_t, kNumMidiPickupSlots> midiCcIdle10ms_{};
+    std::array<uint32_t, 5> midiCcCaughtMask_{};
+    std::array<uint8_t, MidiKeybedEngine::kNumGridPads> keybedCcLastWiper_{};
+    std::array<uint8_t, MidiKeybedEngine::kNumGridPads> keybedCcGhostHoldQ8_{};
+    std::array<uint8_t, MidiKeybedEngine::kNumGridPads> keybedCcCatchCondenseQ8_{};
+    std::array<uint8_t, MidiKeybedEngine::kNumGridPads> keybedCcIdle10ms_{};
+    uint64_t keybedCcCaughtMask_ = 0u;
+    float savedMidiPunchVal_ = 0.0f;
+    float pickupIdleCarrySec_ = 0.0f;
+    KeyPunchKind savedMidiPunchKind_ = KeyPunchKind::None;
+    uint8_t savedMidiPunchVoice_ = 0u;
+    uint8_t activeKeybedPickupIdx_ = 0xFFu;
+    uint32_t midiSwitchCcMask_ = 0u;
+    uint32_t midiSwitchNoteMask_ = 0u;
+    uint8_t midiShiftedMuteSoloMask_ = 0u;
+    bool midiShiftRecArmed_ = false;
+    bool midiPeekActive_ = false;
+    bool midiPunchToastHold_ = false;
     bool knobTurnedDuringRateHold_ = false;
     bool dismissedByHome_ = false;
     bool arpRollPristine_ = false;
@@ -188,15 +312,21 @@ class RuidoController {
     std::array<int8_t, kNumOscillators> seqKnobTickAccum_{0, 0, 0, 0};
     uint8_t shiftBlinkPhaseQ8_ = 64u;
     uint8_t knobFocusMask_ = 0u;
+    uint8_t macroAdjustHoldQ8_ = 0u;
+    uint8_t liveStutterMask_ = 0x0Fu;
+    std::array<int8_t, kNumVoiceLfos> liveLfoQ7_{};
     std::array<uint8_t, kNumOscillators> knobTurnHoldQ8_{};
+    std::array<uint8_t, kNumOscillators> midiCcAdjustHoldQ8_{};
     HudMode latchedHudMode_ = HudMode::None;
     ButtonId latchedButton_ = ButtonId::Count;
     uint16_t capsuleTimerTenthsMs_ = 0u;
     uint16_t shiftRecHoldTenthsMs_ = 0u;
     uint32_t arpTickCounter_ = 0u;
     float midiSilenceSec_ = 0.0f;
+    float midiPressPlayQuietSec_ = 0.0f;
     float masterPot_ = 0.85f;
     float masterPotHudAnchor_ = 0.85f;
+    bool midiPressPlayArmed_ = false;
 };
 
 } // namespace ruido

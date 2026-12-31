@@ -31,30 +31,35 @@ inline GlobalColumnSummary evaluateGlobalFilterColumn(uint8_t knobIdx,
                                                       uint8_t stutterGateMask = 0x0Fu) noexcept {
     GlobalColumnSummary s{};
     const uint8_t k = knobIdx & 3u;
-    const float pitchMode = control.global.pitchPressureMode ? 1.0f : 0.0f;
     constexpr float kFltLogLo = cxLog2Pos(kFilterCutoffMinHz);
     constexpr float kInvFltLogRange = 1.0f / (cxLog2Pos(kFilterCutoffMaxHz) - kFltLogLo);
     float sumVal = 0.0f;
+    float edgeHz = (k == 0u) ? kFilterCutoffMaxHz : kFilterCutoffMinHz;
     float lo = 1.0f;
     float hi = -1.0f;
     for (size_t i = 0u; i < kNumOscillators; ++i) {
         const VoiceParams& vp = control.voices[i];
         const float pluckEnv = (((stutterGateMask >> i) & 1u) != 0u) ? 0.55f : 0.0f;
-        const ModulatedFilterParams mod = computeLiveVoiceFilter(
-            vp, control.voicePressure[i], pitchMode, lfoOutput[i], lfoOutput[4u + i],
-            FilterMacroContext::fromKeyMod(control.keyMod, pluckEnv));
+        const float midiMod = clampf(control.midi.voiceFilterMod[i], 0.0f, 1.0f);
+        const float effPress =
+            (control.voicePressure[i] > midiMod) ? control.voicePressure[i] : midiMod;
+        const ModulatedFilterParams mod =
+            computeLiveVoiceFilter(vp, effPress, lfoOutput[i], lfoOutput[4u + i],
+                                   FilterMacroContext::fromControl(control, pluckEnv));
         float vNorm = 0.0f;
         if (k == 0u) {
-            const float lg = fastLog2(mod.hpCutoffHz);
-            sumVal += lg;
-            vNorm = clampf((lg - kFltLogLo) * kInvFltLogRange, 0.0f, 1.0f);
+            if (mod.hpCutoffHz < edgeHz) {
+                edgeHz = mod.hpCutoffHz;
+            }
+            vNorm = clampf((fastLog2(mod.hpCutoffHz) - kFltLogLo) * kInvFltLogRange, 0.0f, 1.0f);
         } else if (k == 1u) {
             sumVal += mod.hpResonance;
             vNorm = clampf(mod.hpResonance, 0.0f, 1.0f);
         } else if (k == 2u) {
-            const float lg = fastLog2(mod.lpCutoffHz);
-            sumVal += lg;
-            vNorm = clampf((lg - kFltLogLo) * kInvFltLogRange, 0.0f, 1.0f);
+            if (mod.lpCutoffHz > edgeHz) {
+                edgeHz = mod.lpCutoffHz;
+            }
+            vNorm = clampf((fastLog2(mod.lpCutoffHz) - kFltLogLo) * kInvFltLogRange, 0.0f, 1.0f);
         } else {
             sumVal += mod.lpResonance;
             vNorm = clampf(mod.lpResonance, 0.0f, 1.0f);
@@ -68,13 +73,13 @@ inline GlobalColumnSummary evaluateGlobalFilterColumn(uint8_t knobIdx,
             hi = vs;
         }
     }
-    sumVal *= 0.25f;
     if (k == 0u || k == 2u) {
-        s.primaryValue = fastExp2(sumVal);
-        const float norm = clampf((sumVal - kFltLogLo) * kInvFltLogRange, 0.0f, 1.0f);
+        s.primaryValue = clampf(edgeHz, kFilterCutoffMinHz, kFilterCutoffMaxHz);
+        const float norm =
+            clampf((fastLog2(s.primaryValue) - kFltLogLo) * kInvFltLogRange, 0.0f, 1.0f);
         s.posSigned = 2.0f * norm - 1.0f;
     } else {
-        s.primaryValue = clampf(sumVal, 0.0f, 1.0f);
+        s.primaryValue = clampf(sumVal * 0.25f, 0.0f, 1.0f);
         s.posSigned = 2.0f * s.primaryValue - 1.0f;
     }
     s.hasVoiceSpread = (hi - lo) > 0.045f;
@@ -85,10 +90,10 @@ constexpr bool isColumnSpotlightMode(const HudState& hud) noexcept {
     return hud.mode == HudMode::VoiceFrequency || hud.mode == HudMode::PulseWidth ||
            hud.mode == HudMode::VoiceDrift || hud.mode == HudMode::VoiceFilter ||
            hud.mode == HudMode::Amplitude || hud.mode == HudMode::Panning ||
-           hud.mode == HudMode::VoiceGate || hud.mode == HudMode::VoicePressure ||
            hud.mode == HudMode::VoiceLfo || hud.mode == HudMode::MidiSeq ||
            hud.mode == HudMode::KeyLoop ||
-           (hud.mode == HudMode::KeyboardPlay && isPerOscKnobBank(hud.knobBank));
+           (hud.mode == HudMode::KeyboardPlay &&
+            (isPerOscKnobBank(hud.knobBank) || hud.knobBank == KnobBankMode::GlobalFilter));
 }
 
 inline void formatHeaderDriveValue(float ampVal, char* rightText, size_t rightCap) noexcept {
@@ -216,6 +221,21 @@ inline void formatHeaderPanMode(const EngineControlState& control, const HudStat
     appendStr(rightText, 0u, rightCap, control.global.monoCollapse ? "MONO" : "STEREO");
 }
 
+inline void formatDriftMaxCents(float drift01, char* dst, size_t cap) noexcept {
+    const float d = clampf(drift01, 0.0f, 1.0f);
+    if (d <= 0.004f) {
+        appendStr(dst, 0u, cap, "LOCKED");
+        return;
+    }
+    uint32_t cents = static_cast<uint32_t>(d * (0.018f + 0.082f * d * d) * 1200.0f + 0.5f);
+    if (cents == 0u) {
+        cents = 1u;
+    }
+    size_t p = appendStr(dst, 0u, cap, "+/-");
+    p = appendUInt(dst, p, cap, cents);
+    appendStr(dst, p, cap, (cents == 1u) ? " CENT" : " CENTS");
+}
+
 inline void formatHeaderDutyOrDrift(const EngineControlState& control, const HudState& hud,
                                     const LfoSignalArray& lfoOutput, uint8_t stutterGateMask,
                                     bool isDrift, char* leftMain, size_t mainCap, char* leftSuffix,
@@ -230,11 +250,13 @@ inline void formatHeaderDutyOrDrift(const EngineControlState& control, const Hud
         const uint8_t kv = hud.focusedKnob & 3u;
         size_t lp = appendStr(leftSuffix, 0u, suffixCap, " OSC ");
         appendUInt(leftSuffix, lp, suffixCap, static_cast<uint32_t>(kv + 1u));
-        if (evaluateVoiceCircuit(control, kv, stutterGateMask).muteBlend >= 0.999f) {
+        const bool voiceMuted =
+            isDrift ? (evaluateVoiceSteadyMuteDim(control, kv) >= 0.98f)
+                    : (evaluateVoiceCircuit(control, kv, stutterGateMask).muteBlend >= 0.999f);
+        if (voiceMuted) {
             appendStr(rightText, 0u, rightCap, "MUTED");
         } else if (isDrift) {
-            appendStr(rightText, 0u, rightCap,
-                      (control.voices[kv].drift <= 0.004f) ? "LOCKED" : "ANALOG 1/F");
+            formatDriftMaxCents(effectiveVoiceDrift01(control, kv), rightText, rightCap);
         } else {
             appendStr(rightText, 0u, rightCap,
                       (absf(livePwAt(kv) - 0.50f) <= 0.015f) ? "SQUARE" : "PULSE");
@@ -247,20 +269,30 @@ inline void formatHeaderDutyOrDrift(const EngineControlState& control, const Hud
     }
     bool anyActive = false;
     bool anyEngaged = false;
+    float maxDrift = 0.0f;
     for (size_t vi = 0u; vi < kNumOscillators; ++vi) {
-        if (evaluateVoiceCircuit(control, vi, stutterGateMask).muteBlend < 0.999f) {
+        const bool voiceActive =
+            isDrift ? (evaluateVoiceSteadyMuteDim(control, vi) < 0.98f)
+                    : (evaluateVoiceCircuit(control, vi, stutterGateMask).muteBlend < 0.999f);
+        if (voiceActive) {
             anyActive = true;
-            const bool eng = isDrift ? (control.voices[vi].drift > 0.004f)
-                                     : (absf(livePwAt(vi) - 0.50f) > 0.015f);
+            const float effDr = effectiveVoiceDrift01(control, vi);
+            if (effDr > maxDrift) {
+                maxDrift = effDr;
+            }
+            const bool eng = isDrift ? (effDr > 0.004f) : (absf(livePwAt(vi) - 0.50f) > 0.015f);
             if (eng) {
                 anyEngaged = true;
             }
         }
     }
-    appendStr(rightText, 0u, rightCap,
-              !anyActive ? "MUTED"
-                         : (isDrift ? (anyEngaged ? "ANALOG 1/F" : "LOCKED")
-                                    : (anyEngaged ? "PULSE" : "SQUARE")));
+    if (!anyActive) {
+        appendStr(rightText, 0u, rightCap, "MUTED");
+    } else if (isDrift) {
+        formatDriftMaxCents(maxDrift, rightText, rightCap);
+    } else {
+        appendStr(rightText, 0u, rightCap, anyEngaged ? "PULSE" : "SQUARE");
+    }
 }
 
 inline void formatHeaderFilterStatus(const HudState& hud, char* leftMain, size_t mainCap,
@@ -281,7 +313,6 @@ inline void formatColumnRoleAndValue(const EngineControlState& control, const Hu
                                      uint8_t k, char* roleLbl, size_t roleCap, char* valStr,
                                      size_t valCap, GlobalColumnSummary& outGlobal) noexcept {
     outGlobal = {};
-    const float pitchMode = control.global.pitchPressureMode ? 1.0f : 0.0f;
 
     if (hud.knobBank == KnobBankMode::GlobalFilter) {
         outGlobal = evaluateGlobalFilterColumn(k, control, lfoOutput, stutterGateMask);
@@ -308,10 +339,9 @@ inline void formatColumnRoleAndValue(const EngineControlState& control, const Hu
     case KnobBankMode::Frequency: {
         const VoiceParams& vp = control.voices[k];
         const float midiHz = control.midi.voiceFreqHz[k];
-        const float pMul = computeVoicePitchRatio(control.voicePressure[k], pitchMode) *
-                           control.keyMod.voicePitchMul[k];
-        const float liveHz = clampf(computeLiveVoicePitchHz(vp, lfoA, lfoB, midiHz) * pMul, 0.005f,
-                                    kAudioFreqMaxHz * 4.0f);
+        const float liveHz = clampf(computeLiveVoicePitchHz(vp, lfoA, lfoB, midiHz) *
+                                        control.keyMod.voicePitchMul[k],
+                                    0.005f, kAudioFreqMaxHz * 4.0f);
         if (midiHz > 0.0f) {
             char noteBuf[8]{};
             formatMidiNoteFromHz(noteBuf, sizeof(noteBuf), midiHz);
@@ -337,18 +367,16 @@ inline void formatColumnRoleAndValue(const EngineControlState& control, const Hu
         break;
     }
     case KnobBankMode::VoiceDrift: {
-        const VoiceParams& vp = control.voices[k];
         size_t p = appendStr(roleLbl, 0u, roleCap, "OSC ");
         appendUInt(roleLbl, p, roleCap, static_cast<uint32_t>(k + 1u));
-        formatPercent(valStr, valCap, clampf(vp.drift, 0.0f, 1.0f));
+        formatPercent(valStr, valCap, effectiveVoiceDrift01(control, k));
         break;
     }
     case KnobBankMode::VoiceFilter: {
         const uint8_t refV = resolveFilterViewVoice(hud);
         const ModulatedFilterParams mod = computeLiveVoiceFilter(
-            control.voices[refV], control.voicePressure[refV], pitchMode,
-            lfoOutput[lfoBankIndex(refV, 0u)], lfoOutput[lfoBankIndex(refV, 1u)],
-            FilterMacroContext::fromKeyMod(control.keyMod));
+            control.voices[refV], control.voicePressure[refV], lfoOutput[lfoBankIndex(refV, 0u)],
+            lfoOutput[lfoBankIndex(refV, 1u)], FilterMacroContext::fromControl(control));
         if (k == 0u) {
             appendStr(roleLbl, 0u, roleCap, "HPF");
             formatCompactHz(valStr, valCap, mod.hpCutoffHz);

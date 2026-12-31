@@ -25,6 +25,7 @@ struct RhythmClockState {
     OnePoleSmootherBank<8> macroSmoothers{};
     OnePoleSmoother swingPanSmoother{};
     uint8_t lastResetSeq = 0u;
+    bool pumpDouble = false;
     uint16_t lastMidiClockTickSeq = 0u;
 
     void init(float sampleRate, float slewSec) noexcept {
@@ -34,6 +35,7 @@ struct RhythmClockState {
         voiceMode = {0u, 0u, 0u, 0u};
         voiceParam = {0u, 0u, 0u, 0u};
         lastResetSeq = 0u;
+        pumpDouble = false;
         lastMidiClockTickSeq = 0u;
         macroSmoothers.setTimeConstant(slewSec, sampleRate);
         for (size_t k = 0u; k < 8u; ++k) {
@@ -61,6 +63,7 @@ struct RhythmClockState {
         }
         voiceMode = state.keyMod.rhythmMode;
         voiceParam = state.keyMod.rhythmParam;
+        pumpDouble = state.keyMod.rhythmPumpDouble;
 
         const std::array<float, 8> targets = {
             clampf(state.keyMod.rhythmPump, 0.0f, 1.0f),
@@ -137,8 +140,8 @@ stepRhythmSubBlock(RhythmClockState& rs, std::array<uint32_t, kNumOscillators>& 
     const bool hasPump = (pump > 1.0e-4f);
     const bool hasRoll = (roll > 0.02f);
     const bool soloTopPulse = !anyVoiceMode && !hasChase && !hasPump &&
-                              ((tempo > 0.02f) || (pluck > 0.02f) || (shrt > 0.02f) ||
-                               (swing > 0.02f) || (pingPong > 0.02f) || hasRoll);
+                              ((tempo > 1.0e-3f) || (pluck > 1.0e-3f) || (shrt > 1.0e-3f) ||
+                               (swing > 1.0e-3f) || (pingPong > 1.0e-3f) || hasRoll);
     const float stut01 =
         (stutterDepths[0] > stutterDepths[1]) ? stutterDepths[0] : stutterDepths[1];
     const float stut23 =
@@ -185,7 +188,7 @@ stepRhythmSubBlock(RhythmClockState& rs, std::array<uint32_t, kNumOscillators>& 
     float pumpGain = 1.0f;
     bool pumpDucked = false;
     if (hasPump) {
-        const float pumpScaled = bar01 * ((pump >= 0.72f) ? 8.0f : 4.0f);
+        const float pumpScaled = bar01 * ((rs.pumpDouble || pump >= 0.72f) ? 8.0f : 4.0f);
         const float pumpFrac = pumpScaled - static_cast<float>(static_cast<uint32_t>(pumpScaled));
         const float swell = smoothstep01(pumpFrac * 1.22f);
         pumpGain = 1.0f - (0.95f * pump) * (1.0f - swell);
@@ -201,12 +204,11 @@ stepRhythmSubBlock(RhythmClockState& rs, std::array<uint32_t, kNumOscillators>& 
         }
         bool hasGate = false;
         bool stepActive = true;
-        float gateDepth = 1.0f;
+        const float gateDepth = rawStutDepth;
         float subFrac = 0.0f;
 
         if (mode == VoiceRhythmMode::Stutter) {
             hasGate = true;
-            gateDepth = (rs.voiceMode[v] != 0u) ? 1.0f : rawStutDepth;
             if (!stasisFreeze && stride > 0u) {
                 const auto inc = static_cast<uint32_t>(stutterRatesHz[v] * hzToBasePhaseU32 + 0.5f);
                 stutterPhases[v] += inc * stride;

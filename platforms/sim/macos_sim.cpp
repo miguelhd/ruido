@@ -151,9 +151,10 @@ int main(int argc, char** argv) {
 
     std::printf("=== Ruido Native macOS CoreAudio Auditioner (44,118 Hz / 4x OS) ===\n");
     std::printf("  [j] FX Filter  | [b] SEL Model  | [k] EDIT/PAN   | [l] LFO | [;] CONFIG\n");
-    std::printf("  [1-6,g,m,0] Top Key Punch-Ins   | [,/.] SELECT   | [h] HOME\n");
+    std::printf(
+        "  [1-6,g] Top Pressure Macros     | [m] LATCH | [0] SHIFT | [,/.] SELECT | [h] HOME\n");
     std::printf("  [q/w/e/r] KNOB 1-4 +            | [u/i/o/p] KNOB 1-4 -\n");
-    std::printf("  [z/x/c/v] Kill Cut 1-4          | [a/s/d/f] Formant Bite 1-4\n");
+    std::printf("  [z/x/c/v] FILTER 1-4            | [a/s/d/f] OCTAVE 1-4\n");
     std::printf("  [ [ / ] ] ALGORITHM Coupling    | [ - / = ] Knob Rate (Fine/Coarse)\n");
     std::printf("  [Space] PLAY/STOP               | [ESC] or [Q] Quit\n\n");
 

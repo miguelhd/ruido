@@ -307,9 +307,14 @@ static void poll_midi_clock(void) {
     while ((src = midi_get(&st, &d1, &d2)) != 0) {
         if (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu) {
             ruido_fm1_on_midi_rt(st);
-        } else if (src == 1 && st == 0xBFu && (g_diag_unlock_step != 0u || d1 == 119u)) {
+        } else if (src == 1 && st == 0xBFu &&
+                   (g_diag_unlock_step == 2u ||
+                    (d1 == 119u && (d2 == 0x52u || (g_diag_unlock_step == 1u && d2 == 0x55u))))) {
             handle_usb_diag_cc(d1, d2);
         } else if (st >= 0x80u && st < 0xF0u) {
+            if (src == 1 && g_diag_unlock_step == 1u) {
+                g_diag_unlock_step = 0u;
+            }
             ruido_fm1_on_midi_msg(st, d1, d2);
         }
     }
@@ -608,11 +613,31 @@ static void app_main(void) {
 
             /* Persistent cross-frame ping-pong: Strip 14 DMA stays in-flight across the frame
              * boundary while `app_main` polls MIDI/panel and renders the next frame's Strip 0 into
-             * `lcd_slot ^ 1`! */
+             * `lcd_slot ^ 1`! Pace up to 4 outbound USB-MIDI CCs per strip (checking `midi_out_q`
+             * capacity before popping so `MidiOutEngine` never drops a committed CC update). */
             for (y = 0u; y < 240u; y = (uint16_t)(y + 16u)) {
                 ruido_fm1_assist_dsp();
                 poll_midi_clock();
                 poll_panel_inputs(fm1_ms);
+                if (!usb.ota_req && !usb.uboot_req && g_diag_unlock_step != 2u) {
+                    uint32_t m_idx = 0u;
+                    for (m_idx = 0u; m_idx < 4u; ++m_idx) {
+                        if (usb.config) {
+                            const uint32_t w = mo_w;
+                            const uint32_t r = mo_r;
+                            if ((w - r) >= MQ) {
+                                break;
+                            }
+                        }
+                        const uint32_t pk = ruido_fm1_pop_midi_out();
+                        if (pk == 0u) {
+                            break;
+                        }
+                        if (usb.config) {
+                            midi_send((pk >> 16u) & 0xFFu, (pk >> 8u) & 0x7Fu, pk & 0x7Fu);
+                        }
+                    }
+                }
                 if (fm1_ms != last_poll_ms && !usb.ota_req && !usb.uboot_req) {
                     last_poll_ms = fm1_ms;
                     run_platform_poll_safe();

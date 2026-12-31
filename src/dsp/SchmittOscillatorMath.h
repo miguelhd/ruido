@@ -22,8 +22,8 @@ inline constexpr std::array<uint32_t, kNumOscillators> kInitialRngSeeds = {
 inline constexpr std::array<uint32_t, kNumOscillators> kInitialPhases = {0x00000000u, 0x3504F333u,
                                                                          0x6A09E667u, 0xBB67AE85u};
 
-inline constexpr float kSignedPhaseToBipolar = 4.6566128730773926e-10f; // 1.0 / 2^31
-inline constexpr float kHalfPhaseToBipolar = 9.31322575e-10f;           // 2.0 / 2^31
+inline constexpr float kSignedPhaseToBipolar = 4.6566128730773926e-10f;    // 1.0 / 2^31
+inline constexpr float kHalfPhaseToBipolar = 2.0f * kSignedPhaseToBipolar; // 2.0 / 2^31
 inline constexpr uint32_t kHalfPhase = 0x80000000u;
 inline constexpr uint32_t kMaxPhaseInc = 0x1F000000u; // >= 4.13 ticks per half-cycle (< fs/8 BLEP)
 inline constexpr float kMaxPhaseIncFloat = static_cast<float>(kMaxPhaseInc);
@@ -61,9 +61,8 @@ inline uint32_t computeHardSyncThreshold(float hardSync) noexcept {
 }
 
 RUIDO_ALWAYS_INLINE float phaseToCapRamp(uint32_t phase) noexcept {
-    return (phase < kHalfPhase)
-               ? (static_cast<float>(phase) * kHalfPhaseToBipolar - 1.0f)
-               : (1.0f - static_cast<float>(phase - kHalfPhase) * kHalfPhaseToBipolar);
+    return 1.0f -
+           absf(static_cast<float>(static_cast<int32_t>(phase ^ kHalfPhase)) * kHalfPhaseToBipolar);
 }
 
 template <bool IncludeChaosLoad>
@@ -73,16 +72,16 @@ RUIDO_ALWAYS_INLINE float computeVoiceRailPull(uint32_t phase, float currentLeve
     if (cp.couplingGain <= 0.0f) {
         return 1.0f;
     }
-    const float dHalf =
-        absf(static_cast<float>(static_cast<int32_t>(phase ^ kHalfPhase)) * kSignedPhaseToBipolar);
-    const float signedPrc = dHalf * dHalf * (3.0f - 2.0f * dHalf) * 2.0f - 1.0f;
-    float pull = 1.0f - cp.couplingGain * neighborSag * signedPrc;
+    float pull = 1.0f;
+    if (neighborSag != 0.0f) {
+        const float dHalf = absf(static_cast<float>(static_cast<int32_t>(phase ^ kHalfPhase)) *
+                                 kSignedPhaseToBipolar);
+        const float signedPrc = dHalf * dHalf * (3.0f - 2.0f * dHalf) * 2.0f - 1.0f;
+        pull -= cp.couplingGain * neighborSag * signedPrc;
+    }
     if constexpr (IncludeChaosLoad) {
-        if (cp.chaos > 0.0f) {
-            const float neighborLoad = (totalGateLoad - currentLevel) * (1.0f / 3.0f);
-            const float asymSign = (currentLevel > 0.0f) ? 0.36f : -0.36f;
-            pull += cp.chaos * asymSign * neighborLoad;
-        }
+        const float asymScale = (currentLevel > 0.0f) ? 0.12f : -0.12f;
+        pull += cp.chaos * asymScale * (totalGateLoad - currentLevel);
     }
     return clampf(pull, cp.minPull, cp.maxPull);
 }

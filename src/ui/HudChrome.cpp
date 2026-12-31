@@ -5,10 +5,10 @@
 #include "core/KeyPunchSpec.h"
 #include "core/LfoMath.h"
 #include "core/VoiceCircuit.h"
-#include "ui/FontSansAA.h"
 #include "ui/GraphStyle.h"
 #include "ui/HudColumnText.h"
 #include "ui/HudGraphs.h"
+#include "ui/TypographyStyle.h"
 
 namespace ruido {
 
@@ -34,11 +34,6 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
         out.headerBarNorm = scopeTimebaseNorm01(hud.scopeTimebase);
         out.hasHeaderBar = true;
         break;
-    case HudMode::VoicePressure: {
-        out.headerBarNorm = clampf(control.voicePressure[hud.focusedVoice & 3u], 0.0f, 1.0f);
-        out.hasHeaderBar = true;
-        break;
-    }
     case HudMode::KeyboardPlay:
         out.hasHeaderBar = evalKeyPunchHeaderBar(hud, out.headerBarNorm);
         break;
@@ -58,14 +53,12 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
         return out;
     }
 
-    const float pitchMode = control.global.pitchPressureMode ? 1.0f : 0.0f;
     ModulatedFilterParams voiceFlt{};
     if (hud.knobBank == KnobBankMode::VoiceFilter) {
         const uint8_t refV = resolveFilterViewVoice(hud);
-        voiceFlt = computeLiveVoiceFilter(control.voices[refV], control.voicePressure[refV],
-                                          pitchMode, lfoOutput[lfoBankIndex(refV, 0u)],
-                                          lfoOutput[lfoBankIndex(refV, 1u)],
-                                          FilterMacroContext::fromKeyMod(control.keyMod));
+        voiceFlt = computeLiveVoiceFilter(
+            control.voices[refV], control.voicePressure[refV], lfoOutput[lfoBankIndex(refV, 0u)],
+            lfoOutput[lfoBankIndex(refV, 1u)], FilterMacroContext::fromKeyMod(control.keyMod));
     }
 
     for (uint8_t k = 0u; k < 4u; ++k) {
@@ -92,11 +85,9 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
         switch (hud.knobBank) {
         case KnobBankMode::Frequency: {
             const VoiceParams& vp = control.voices[k];
-            const float pMul = computeVoicePitchRatio(control.voicePressure[k], pitchMode) *
-                               control.keyMod.voicePitchMul[k];
             const float lfoHz =
                 computeLiveVoicePitchHz(vp, lfoA, lfoB, control.midi.voiceFreqHz[k]);
-            const float norm = normalizeOscFreqIndicator01(lfoHz * pMul);
+            const float norm = normalizeOscFreqIndicator01(lfoHz * control.keyMod.voicePitchMul[k]);
             tgtSigned = 2.0f * norm - 1.0f;
             break;
         }
@@ -108,8 +99,7 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
             break;
         }
         case KnobBankMode::VoiceDrift: {
-            const VoiceParams& vp = control.voices[k];
-            tgtSigned = 2.0f * clampf(vp.drift, 0.0f, 1.0f) - 1.0f;
+            tgtSigned = 2.0f * effectiveVoiceDrift01(control, k) - 1.0f;
             break;
         }
         case KnobBankMode::VoiceFilter: {
@@ -220,7 +210,9 @@ HudGaugeTargets computeHudGaugeTargets(const EngineControlState& control, const 
         }
 
         out.posSigned[k] = tgtSigned;
-        out.dimAmount[k] = vc.inaudibleDim;
+        out.dimAmount[k] = (hud.knobBank == KnobBankMode::VoiceDrift)
+                               ? evaluateVoiceSteadyMuteDim(control, k)
+                               : vc.inaudibleDim;
     }
 
     return out;
@@ -267,7 +259,6 @@ void prepareHudChrome(PreparedHudChrome& out, const EngineControlState& control,
         return;
     }
     const bool showOscModRow = shouldShowOscModRow(hud);
-    const float pitchMode = control.global.pitchPressureMode ? 1.0f : 0.0f;
     const FilterMacroContext fltMacros = FilterMacroContext::fromKeyMod(control.keyMod);
 
     for (uint8_t k = 0u; k < 4u; ++k) {
@@ -276,19 +267,23 @@ void prepareHudChrome(PreparedHudChrome& out, const EngineControlState& control,
         GlobalColumnSummary gs{};
         formatColumnRoleAndValue(control, hud, lfoOutput, stutterGateMask, k, col.roleLbl,
                                  sizeof(col.roleLbl), col.valStr, sizeof(col.valStr), gs);
-        col.voiceSigned = gs.voiceSigned;
+        for (size_t vi = 0u; vi < kNumOscillators; ++vi) {
+            const float vs = clampf(gs.voiceSigned[vi], -1.0f, 1.0f);
+            col.voiceSignedQ7[vi] =
+                static_cast<int8_t>(vs * 127.0f + ((vs >= 0.0f) ? 0.5f : -0.5f));
+        }
         col.bipolar = gs.bipolar;
         col.disabled = gs.disabled;
         col.hasVoiceSpread = gs.hasVoiceSpread;
         if (!col.disabled) {
-            col.valTrk = (measureSansText(kFontSansMedium, col.valStr, 0) > 58) ? -1 : 0;
+            col.valTrk = (measureSansText(kTypoDataFont, col.valStr, 0) > 58) ? -1 : 0;
             if (showOscModRow) {
                 const VoiceParams& vp = control.voices[k];
                 const float lfoARaw = lfoOutput[lfoBankIndex(k, 0u)];
                 const float lfoBRaw = lfoOutput[lfoBankIndex(k, 1u)];
                 const float p = clampf(control.voicePressure[k], 0.0f, 1.0f);
                 const ModulatedFilterParams flt =
-                    computeLiveVoiceFilter(vp, p, pitchMode, lfoARaw, lfoBRaw, fltMacros);
+                    computeLiveVoiceFilter(vp, p, lfoARaw, lfoBRaw, fltMacros);
                 constexpr float kHpMinOct = cxLog2Pos(kFilterCutoffMinHz);
                 constexpr float kLpMaxOct = cxLog2Pos(kFilterCutoffMaxHz);
                 const float hpEng =
@@ -308,7 +303,7 @@ void prepareHudChrome(PreparedHudChrome& out, const EngineControlState& control,
                 const float fltEng = clampf((cutEng > resEng) ? (cutEng + 0.35f * resEng)
                                                               : (resEng + 0.35f * cutEng),
                                             0.0f, 1.0f);
-                col.fxOn = isVoiceFilterActive(vp, p, pitchMode) || (fltEng > 1.0e-3f);
+                col.fxOn = isVoiceFilterActive(vp, p) || (fltEng > 1.0e-3f);
                 col.fxLevel01 = col.fxOn ? clampf(0.28f + 0.72f * fltEng, 0.0f, 1.0f) : 0.0f;
 
                 const float liveDepthA = computeLiveLfoADepth(vp, lfoBRaw);
@@ -346,15 +341,16 @@ void compositeBottomKnobStrip(const MonoStripCanvas& cv, const PreparedHudChrome
         const char* rightPart = (effCoupling <= 0.005f)  ? "FREE RUNNING"
                                 : (effCoupling <= 0.45f) ? "SOFT PULL"
                                                          : "HARD SYNC";
-        const int leftW = measureSansText(kFontSansSmall, leftPart, 1);
-        const int rightW = measureSansText(kFontSansSmall, rightPart, 1);
+        const int leftW = measureSansText(kTypoSubtitleFont, leftPart, 1);
+        const int rightW = measureSansText(kTypoSubtitleFont, rightPart, 1);
         constexpr int kDotGapPx = 14;
         const int totalW = leftW + kDotGapPx + rightW;
         const int startX = 120 - (totalW / 2);
-        cv.drawSans(kFontSansSmall, startX, 206, leftPart, 152u, 1);
+        cv.drawSans(kTypoSubtitleFont, startX, kTypoFooterSingleY, leftPart, kTypoSubtitleLum, 1);
         cv.drawOpticalBead(static_cast<float>(startX + leftW + (kDotGapPx / 2)), 211.2f, 0.48f,
                            0.92f);
-        cv.drawSans(kFontSansSmall, startX + leftW + kDotGapPx, 206, rightPart, 152u, 1);
+        cv.drawSans(kTypoSubtitleFont, startX + leftW + kDotGapPx, kTypoFooterSingleY, rightPart,
+                    kTypoSubtitleLum, 1);
         return;
     }
     if (hud.knobBank == KnobBankMode::None) {
@@ -362,7 +358,8 @@ void compositeBottomKnobStrip(const MonoStripCanvas& cv, const PreparedHudChrome
     }
     if (hud.knobBank == KnobBankMode::Panning && control.global.monoCollapse &&
         control.keyMod.spatialFocus <= 0.001f) {
-        cv.drawSansCentered(kFontSansSmall, 120, 205, "OUTPUT ROUTING SET TO MONO", 154u, 1);
+        cv.drawSansCentered(kTypoSubtitleFont, 120, 205, "OUTPUT ROUTING SET TO MONO",
+                            kTypoSubtitleLum, 1);
         return;
     }
     if (hud.knobBank == KnobBankMode::MidiSeq && !isMidiSeqActive(hud)) {
@@ -381,43 +378,54 @@ void compositeBottomKnobStrip(const MonoStripCanvas& cv, const PreparedHudChrome
 
         const float dim = clampf(knobDimSmooth[k], 0.0f, 1.0f);
         if (col.disabled) {
-            const auto disLbl = static_cast<uint8_t>(88.0f + (64.0f - 88.0f) * dim + 0.5f);
-            const auto disVal = static_cast<uint8_t>(104.0f + (76.0f - 104.0f) * dim + 0.5f);
-            cv.drawSansCentered(kFontSansSmall, cx, kHudBotLabelY, col.roleLbl, disLbl, 1);
+            const auto disLbl = static_cast<uint8_t>(
+                static_cast<float>(kTypoMutedFloorLum) * (1.0f - 0.20f * dim) + 0.5f);
+            const auto disVal = static_cast<uint8_t>(
+                static_cast<float>(kTypoDisabledValueLum) * (1.0f - 0.20f * dim) + 0.5f);
+            cv.drawSansCentered(kTypoLabelFont, cx, kHudBotLabelY, col.roleLbl, disLbl, 1);
             cv.drawHorizontalFilament(static_cast<float>(cx) - 20.0f,
-                                      static_cast<float>(cx) + 20.0f, kHudBotTrackY, 22.0f, 0.58f,
-                                      true);
-            cv.drawSansCentered(kFontSansSmall, cx, kHudBotDisabledValueY, col.valStr, disVal, 0);
+                                      static_cast<float>(cx) + 20.0f, kHudBotTrackY,
+                                      kHudTrackDimLum, kHudTrackHalfSigma, true);
+            cv.drawSansCentered(kTypoLabelFont, cx, kHudBotDisabledValueY, col.valStr, disVal, 0);
             continue;
         }
         const float foc = clampf(knobFocusSmooth[k], 0.0f, 1.0f);
         const float effFoc = foc * (1.0f - dim);
         const float posSigned = clampf(knobPosSignedSmooth[k], -1.0f, 1.0f);
 
-        const float baseLbl = 154.0f + (72.0f - 154.0f) * dim;
-        const auto lblGray = static_cast<uint8_t>(baseLbl + (255.0f - baseLbl) * effFoc + 0.5f);
-        cv.drawSansCentered(kFontSansSmall, cx, kHudBotLabelY, col.roleLbl, lblGray, 1);
+        const float baseLbl =
+            static_cast<float>(kTypoSubtitleLum) +
+            (static_cast<float>(kTypoMutedFloorLum) - static_cast<float>(kTypoSubtitleLum)) * dim;
+        const auto lblGray = static_cast<uint8_t>(
+            baseLbl + (static_cast<float>(kTypoActiveLum) - baseLbl) * effFoc + 0.5f);
+        cv.drawSansCentered(kTypoLabelFont, cx, kHudBotLabelY, col.roleLbl, lblGray, 1);
 
         const float cxF = static_cast<float>(cx);
         const float bxf = cxF - 20.0f;
         const float bwf = 40.0f;
         const float byf = kHudBotTrackY;
-        const float trackLum = 42.0f + (22.0f - 42.0f) * dim;
+        const float trackLum = kHudTrackIdleLum + (kHudTrackDimLum - kHudTrackIdleLum) * dim;
         const float unfocLum = 178.0f + (64.0f - 178.0f) * dim;
         const float activeLum = unfocLum + (235.0f - unfocLum) * effFoc;
         const float targetX = cxF + posSigned * 20.0f;
 
-        cv.drawHorizontalFilament(bxf, bxf + bwf, byf, trackLum, 0.58f, true);
+        cv.drawHorizontalFilament(bxf, bxf + bwf, byf, trackLum, kHudTrackHalfSigma, true);
         if (col.hasVoiceSpread) {
             for (size_t vi = 0u; vi < kNumOscillators; ++vi) {
-                const float vx = cxF + clampf(col.voiceSigned[vi], -1.0f, 1.0f) * 20.0f;
+                const float vx = cxF + static_cast<float>(col.voiceSignedQ7[vi]) * (20.0f / 127.0f);
                 cv.drawOpticalBead(vx, byf, 0.44f, 1.15f);
             }
         }
         if (bipolar) {
             cv.drawVerticalSlit(cxF, byf - 2.2f, byf + 2.2f, 85.0f + (42.0f - 85.0f) * dim);
             if (absf(targetX - cxF) > 0.4f) {
-                cv.drawHorizontalFilament(cxF, targetX, byf, activeLum, 0.68f, false);
+                cv.drawHorizontalFilament(cxF, targetX, byf, activeLum, kHudTrackFillHalfSigma,
+                                          false);
+            }
+            if (hud.pickupAlphaQ8[k] > 0u) {
+                const float pNorm = static_cast<float>(hud.pickupPos7[k] & 0x7Fu) * (1.0f / 127.0f);
+                drawPickupFocusDot(cv, bxf + pNorm * bwf, byf, hud.pickupAlphaQ8[k],
+                                   hud.pickupTightQ8[k]);
             }
             const float beadIntUnfoc = 0.82f + (0.30f - 0.82f) * dim;
             const float beadInt = beadIntUnfoc + (1.0f - beadIntUnfoc) * effFoc;
@@ -425,7 +433,13 @@ void compositeBottomKnobStrip(const MonoStripCanvas& cv, const PreparedHudChrome
             cv.drawOpticalBead(targetX, byf, beadInt, beadRad);
         } else {
             if (targetX - bxf > 0.32f) {
-                cv.drawHorizontalFilament(bxf, targetX, byf, activeLum, 0.68f, false);
+                cv.drawHorizontalFilament(bxf, targetX, byf, activeLum, kHudTrackFillHalfSigma,
+                                          false);
+            }
+            if (hud.pickupAlphaQ8[k] > 0u) {
+                const float pNorm = static_cast<float>(hud.pickupPos7[k] & 0x7Fu) * (1.0f / 127.0f);
+                drawPickupFocusDot(cv, bxf + pNorm * bwf, byf, hud.pickupAlphaQ8[k],
+                                   hud.pickupTightQ8[k]);
             }
             const float beadIntUnfoc = 0.80f + (0.28f - 0.80f) * dim;
             const float beadInt = beadIntUnfoc + (1.0f - beadIntUnfoc) * effFoc;
@@ -433,9 +447,13 @@ void compositeBottomKnobStrip(const MonoStripCanvas& cv, const PreparedHudChrome
             cv.drawOpticalBead(targetX, byf, beadInt, beadRad);
         }
 
-        const float baseVal = 224.0f + (96.0f - 224.0f) * dim;
-        const auto valGray = static_cast<uint8_t>(baseVal + (255.0f - baseVal) * effFoc + 0.5f);
-        cv.drawSansCentered(kFontSansMedium, cx, kHudBotValueY, col.valStr, valGray, col.valTrk);
+        const float baseVal = static_cast<float>(kTypoSectionHeadingLum) +
+                              (static_cast<float>(kTypoDisabledValueLum) -
+                               static_cast<float>(kTypoSectionHeadingLum)) *
+                                  dim;
+        const auto valGray = static_cast<uint8_t>(
+            baseVal + (static_cast<float>(kTypoActiveLum) - baseVal) * effFoc + 0.5f);
+        cv.drawSansCentered(kTypoDataFont, cx, kHudBotValueY, col.valStr, valGray, col.valTrk);
 
         if (showOscModRow) {
             constexpr int kTotalSpan = kHudHomeFxLfoGapPx + kHudHomeLfoPairGapPx;

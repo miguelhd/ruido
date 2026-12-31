@@ -296,13 +296,10 @@ inline void updateOverdriveHair(const std::array<CompactScopeSample, HistorySize
                                 OverdriveHairTable& persistedHair) noexcept {
     constexpr size_t kMask = HistorySize - 1u;
     constexpr float kInvPts = 1.0f / static_cast<float>(kOverdriveHairPoints - 1u);
-    const float pitchMode = control.global.pitchPressureMode ? 1.0f : 0.0f;
 
     for (size_t v = 0u; v < kNumOscillators; ++v) {
         const VoiceParams& vp = control.voices[v];
-        const float effHz =
-            clampf(vp.frequencyHz * computeVoicePitchRatio(control.voicePressure[v], pitchMode),
-                   20.0f, kAudioFreqMaxHz);
+        const float effHz = clampf(vp.frequencyHz, 20.0f, kAudioFreqMaxHz);
         const float period = clampf(44100.0f / effHz, 16.0f, 1200.0f);
         const float maxSpan = (historyCount > 160u) ? static_cast<float>(historyCount - 96u) : 0.0f;
         const bool canReadHistory = control.global.masterRun && (!streamStalled) &&

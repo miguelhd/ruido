@@ -63,7 +63,7 @@ struct VoiceParams {
     float lfoBDepth = 0.0f;                // [0.0, 1.0] LFO B modulation amount (0 = off)
     LfoTarget lfoTarget = LfoTarget::LpCutoff;  // KNOB1 LFO A destination (Pitch..Pan)
     LfoTarget lfoBTarget = LfoTarget::LpCutoff; // KNOB1 LFO B destination (Pitch..LfoADepth)
-    bool muted = false;                         // White Keys 1-4 latching mute
+    bool muted = false;                         // Per-oscillator patch mute state
 };
 
 inline constexpr float lfoSlotRateHz(const VoiceParams& vp, size_t sub) noexcept {
@@ -125,15 +125,7 @@ struct GlobalParams {
     uint8_t clockResetSeq = 0u;     // Incremented on MIDI 0xFA Start to snap bar phase to step 0
     bool monoCollapse = false;      // MONO vs POLY (true = MONO L==R)
     bool masterRun = false;         // PLAY/STOP button (clickless master kill/run; boots stopped)
-    bool pitchPressureMode = false; // SEL button: false = MS-20 Filter/LPG, true = Pitch Bend
 };
-
-// White Keys 5-8 continuous pitch-bend ratio (+24 semitones / +2 octaves at full pressure
-// when SEL pitchPressureMode is active; 1.0f otherwise).
-RUIDO_ALWAYS_INLINE float computeVoicePitchRatio(float pressure, float pitchMode) noexcept {
-    const float pp = clampf(pressure, 0.0f, 1.0f) * clampf(pitchMode, 0.0f, 1.0f);
-    return (pp > 0.0f) ? fastExp2(2.0f * pp * pp) : 1.0f;
-}
 
 // Live performance keyboard interaction models selected via SEL button + SELECT encoder.
 enum class KeyboardModel : uint8_t {
@@ -155,26 +147,27 @@ struct KeyboardModState {
     std::array<float, kNumOscillators> crushDepth{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<uint8_t, kNumOscillators> rhythmMode{0u, 0u, 0u, 0u};  // VoiceRhythmMode per osc
     std::array<uint8_t, kNumOscillators> rhythmParam{0u, 0u, 0u, 0u}; // Div/Euclid index per osc
-    float overloadSurge = 0.0f;   // [0, 1] -> 4.5x MS-20 drive + 100% starved-rail sync
-    float dubLpfDrop = 0.0f;      // [0, 1] -> master resonant MS-20 LPF curtain
-    float masterHpfSweep = 0.0f;  // [0, 1] -> master resonant MS-20 HPF bass-cut sweep
-    float spatialFocus = 0.0f;    // -1.0 = center focus, +1.0 = hyper-wide spread
-    float ratioLockAmount = 0.0f; // [0, 1] thermal drift damping
-    float ringModMix = 0.0f;      // [0, 1] 4x paired ring/XOR sideband crossfade
-    float hardSyncAmount = 0.0f;  // [0, 1] band-limited OSC 1 -> OSC 2..4 hard sync
-    float lfoTurbo = 0.0f;        // [0, 1] 1x -> 32x LFO rate overclock + dry-patch floor
-    float filterScream = 0.0f;    // [0, 1] twin Korg35 HPF + LPF self-oscillation sweep
-    float rhythmPump = 0.0f;      // [0, 1] 4-voice sidechain pump ducking swell
-    float rhythmChase = 0.0f;     // [0, 1] 1->2->3->4 step loop sequencer
-    float rhythmTempo = 0.0f;     // [0, 1] 1x -> 4x master rhythm clock speed
-    float rhythmPluck = 0.0f;     // [0, 1] percussive MS-20 low-pass filter pluck
-    float rhythmShort = 0.0f;     // [0, 1] 50% -> 6% pinpoint gate length
-    float rhythmSwing = 0.0f;     // [0, 1] pure 16th-note timing shuffle groove
-    float rhythmPingPong = 0.0f;  // [0, 1] alternating L/R stereo gate bounce
-    float rhythmRoll = 0.0f;      // [0, 1] momentary x2..x8 fast ratchet gate fill
-    uint8_t soloMask = 0u;        // 4-bit mask of soloed oscillators (bit v = OSC v+1 solo active)
-    uint8_t muteMask = 0u;        // 4-bit mask of muted oscillators (bit v = OSC v+1 mute active)
-    bool stasisFreeze = false;    // DSP modulation freeze flag (unit-test & engine stasis hook)
+    float overloadSurge = 0.0f;    // [0, 1] -> 4.5x MS-20 drive + 100% starved-rail sync
+    float dubLpfDrop = 0.0f;       // [0, 1] -> master resonant MS-20 LPF curtain
+    float masterHpfSweep = 0.0f;   // [0, 1] -> master resonant MS-20 HPF bass-cut sweep
+    float spatialFocus = 0.0f;     // -1.0 = center focus, +1.0 = hyper-wide spread
+    float ratioLockAmount = 0.0f;  // [0, 1] thermal drift damping
+    float ringModMix = 0.0f;       // [0, 1] 4x paired ring/XOR sideband crossfade
+    float hardSyncAmount = 0.0f;   // [0, 1] band-limited OSC 1 -> OSC 2..4 hard sync
+    float lfoTurbo = 0.0f;         // [0, 1] 1x -> 32x LFO rate overclock + dry-patch floor
+    float filterScream = 0.0f;     // [0, 1] twin Korg35 HPF + LPF self-oscillation sweep
+    float rhythmPump = 0.0f;       // [0, 1] 4-voice sidechain pump ducking swell
+    float rhythmChase = 0.0f;      // [0, 1] 1->2->3->4 step loop sequencer
+    float rhythmTempo = 0.0f;      // [0, 1] 1x -> 4x master rhythm clock speed
+    float rhythmPluck = 0.0f;      // [0, 1] percussive MS-20 low-pass filter pluck
+    float rhythmShort = 0.0f;      // [0, 1] 50% -> 6% pinpoint gate length
+    float rhythmSwing = 0.0f;      // [0, 1] pure 16th-note timing shuffle groove
+    float rhythmPingPong = 0.0f;   // [0, 1] alternating L/R stereo gate bounce
+    float rhythmRoll = 0.0f;       // [0, 1] momentary x2..x8 fast ratchet gate fill
+    uint8_t soloMask = 0u;         // 4-bit mask of soloed oscillators (bit v = OSC v+1 solo active)
+    uint8_t muteMask = 0u;         // 4-bit mask of muted oscillators (bit v = OSC v+1 mute active)
+    bool stasisFreeze = false;     // DSP modulation freeze flag (unit-test & engine stasis hook)
+    bool rhythmPumpDouble = false; // Latched 8/bar double-time pump flag for smooth morph-reset
 };
 
 // Non-destructive modular MIDI voice & CC performance overlay (Core 0 -> Core 1).
@@ -191,13 +184,14 @@ struct MidiControlState {
     // Monotonic per-voice Note On strike counter so even 2 ms modular triggers fire full LPG ring
     std::array<uint8_t, kNumOscillators> voiceStrikeSeq{0u, 0u, 0u, 0u};
     // Global sequencer CC performance overlays (non-destructive, combined with keybed macros)
-    float ccRailCoupling = 0.0f; // CC 70 [0, 1] -> additive rail coupling boost
-    float ccFilterScream = 0.0f; // CC 71 [0, 1] -> additive Korg35 resonance / scream
-    float ccLowPassDrop = 0.0f;  // CC 74 [0, 1] -> 0 = open (default), 1 = closed LPF curtain
-    uint8_t gateHeldMask = 0u;   // Bit v = voice currently gated/sustained open by MIDI
-    uint8_t gatedVoiceMask = 0u; // Bit v = voice running in gated/pinged LPG mode
-    uint8_t pingVoiceMask = 0u;  // Bit v = one-shot trigger ping (auto-decays after peak)
-    uint8_t voiceGainQ7 = 128u;  // Per-voice LPG makeup gain (128 = 1.00x; 0 treated as 1.00x)
+    float ccRailCoupling = 0.0f;  // CC 70 [0, 1] -> additive rail coupling boost
+    float ccFilterScream = 0.0f;  // CC 71 [0, 1] -> additive Korg35 resonance / scream
+    float ccHighPassSweep = 0.0f; // CC 73 [0, 1] -> global high-pass bass cut
+    float ccLowPassDrop = 0.0f;   // CC 74 [0, 1] -> 0 = open (default), 1 = closed LPF curtain
+    uint8_t gateHeldMask = 0u;    // Bit v = voice currently gated/sustained open by MIDI
+    uint8_t gatedVoiceMask = 0u;  // Bit v = voice running in gated/pinged LPG mode
+    uint8_t pingVoiceMask = 0u;   // Bit v = one-shot trigger ping (auto-decays after peak)
+    uint8_t voiceGainQ7 = 128u;   // Per-voice LPG makeup gain (128 = 1.00x; 0 treated as 1.00x)
 };
 
 // Complete patch state + momentary SARADC finger-pressure & modular MIDI modulation (Core 0 -> 1).
@@ -243,6 +237,25 @@ inline constexpr float effectiveVoiceBaseHz(const EngineControlState& state,
     const size_t v = voiceIdx & 3u;
     return (state.midi.voiceFreqHz[v] > 0.0f) ? state.midi.voiceFreqHz[v]
                                               : state.voices[v].frequencyHz;
+}
+
+// 85% upward analog LPF treble keytracking above max(panelRootHz, 196 Hz G3) when external MIDI
+// notes transpose into mid/upper keyboard octaves: preserves authentic preset warmth in the bass
+// register while preventing C4-C6 notes from muffling behind bass-voiced LPF cutoffs.
+inline float effectiveVoiceLpCutoffHz(const EngineControlState& state, size_t voiceIdx) noexcept {
+    const size_t v = voiceIdx & 3u;
+    const float lpHz = state.voices[v].lpCutoffHz;
+    const float midiHz = state.midi.voiceFreqHz[v];
+    if (midiHz <= 0.0f || lpHz >= 27900.0f) {
+        return lpHz;
+    }
+    const float refHz =
+        (state.voices[v].frequencyHz > 196.0f) ? state.voices[v].frequencyHz : 196.0f;
+    if (midiHz <= refHz) {
+        return lpHz;
+    }
+    const float octUp = fastLog2(midiHz) - fastLog2(refHz);
+    return clampf(lpHz * fastExp2(0.85f * octUp), kFilterCutoffMinHz, kFilterCutoffMaxHz);
 }
 
 // Verify lock-free atomic & POD bus invariants mandated by src/core/AGENTS.md & src/dsp/AGENTS.md
@@ -373,10 +386,6 @@ inline int16_t quantizeVoiceScopeQ13(float sample) noexcept {
     return static_cast<int16_t>(static_cast<int32_t>(scaled));
 }
 
-inline constexpr float unquantizeVoiceScopeQ13(int16_t q) noexcept {
-    return static_cast<float>(q) * (1.0f / 8192.0f);
-}
-
 // Decimated stereo + 4-voice scope frame & rising-edge trigger flags (Core 1 -> Core 0, 14 bytes).
 struct ScopeFrame {
     int16_t leftQ13 = 0;
@@ -457,8 +466,6 @@ class ScopeRingBuffer {
         return (diff <= kScopeRingCapacity) ? diff : 0u;
     }
 
-    size_t writePosRelaxed() const noexcept { return writePos_.load(std::memory_order_relaxed); }
-    size_t readPosRelaxed() const noexcept { return readPos_.load(std::memory_order_relaxed); }
     const void* writePosAddr() const noexcept { return &writePos_; }
     const void* readPosAddr() const noexcept { return &readPos_; }
 

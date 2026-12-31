@@ -151,6 +151,15 @@ class Fm1AudioBlockRing {
         return w - r;
     }
 
+    // Producer-local query on Core 1 (`writeIdx_` is owned by Core 1): invalidates only `readIdx_`.
+    uint32_t freeBlocksOnProducer() const noexcept {
+        hwCacheFlushInvalidateLine(&readIdx_);
+        const uint32_t w = writeIdx_.load(std::memory_order_relaxed);
+        const uint32_t r = readIdx_.load(std::memory_order_acquire);
+        const uint32_t used = w - r;
+        return (used < kNumBlocks) ? (kNumBlocks - used) : 0u;
+    }
+
     // Consumer-local query on Core 0 (`readIdx_` is owned by Core 0): invalidates only `writeIdx_`.
     uint32_t availableBlocksOnConsumer() const noexcept {
         hwCacheFlushInvalidateLine(&writeIdx_);

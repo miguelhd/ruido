@@ -309,6 +309,78 @@ bool SnapshotBank::morphByEncoder(int32_t ticks, KnobRate rate,
     return true;
 }
 
+bool SnapshotBank::morphToNormalized01(float pos01, EngineControlState& state) noexcept {
+    std::array<uint8_t, kNumSnapshots> occSlots{};
+    const int32_t occCount = gatherOccupiedSlots(*this, occSlots);
+    if (occCount == 0) {
+        knobMorphActive_ = false;
+        liveTakeoverBlend_ = 0.0f;
+        return false;
+    }
+    if (occCount == 1) {
+        const uint8_t onlySlot = occSlots[0];
+        if (!dirty_ && !knobMorphActive_ && !momentaryActive_ && !latchGliding_ &&
+            activeSlot_ == onlySlot && slotWeights_[onlySlot] >= 0.999f) {
+            return false;
+        }
+        selectActiveSlotImmediate(onlySlot, state);
+        return true;
+    }
+
+    constexpr float kPlateau = 0.044f;
+    constexpr float kInvInterior = 1.0f / (1.0f - 2.0f * kPlateau);
+
+    momentaryActive_ = false;
+    momentaryBlend_ = 0.0f;
+    latchGliding_ = false;
+    latchHybridHeld_ = false;
+    glideProgress_ = 1.0f;
+    glideArcDir_ = 0;
+    presetsCoarseAccum_ = 0;
+    liveTakeoverBlend_ = 0.0f;
+
+    const float clamped = clampf(pos01, 0.0f, 1.0f);
+    loopPhase_ =
+        wrapCircularPhase(clamped * static_cast<float>(occCount), static_cast<float>(occCount));
+
+    int32_t segIdx = static_cast<int32_t>(loopPhase_);
+    if (segIdx < 0) {
+        segIdx = 0;
+    } else if (segIdx >= occCount) {
+        segIdx = occCount - 1;
+    }
+    const float rawFrac = clampf(loopPhase_ - static_cast<float>(segIdx), 0.0f, 1.0f);
+    float t = 0.0f;
+    if (rawFrac <= kPlateau) {
+        t = 0.0f;
+    } else if (rawFrac >= (1.0f - kPlateau)) {
+        t = 1.0f;
+    } else {
+        const float u = (rawFrac - kPlateau) * kInvInterior;
+        t = 0.35f * u + 0.65f * smoothstep01(u);
+    }
+
+    const uint8_t slotA = occSlots[static_cast<size_t>(segIdx)];
+    const uint8_t slotB = occSlots[static_cast<size_t>((segIdx + 1) % occCount)];
+    slotWeights_ = {0.0f, 0.0f, 0.0f, 0.0f};
+    slotWeights_[slotA] += (1.0f - t);
+    slotWeights_[slotB] += t;
+
+    const bool atPureNode = (t <= 1.0e-4f || t >= 0.9999f);
+    const uint8_t domSlot = (t >= 0.5f) ? slotB : slotA;
+    activeSlot_ = domSlot;
+    momentaryHomeSlot_ = domSlot;
+    visualLoopPhase_ = computeVisualLoopPhase(slotA, slotB, t);
+    originWeightsQ16_ = packWeightsQ16(slotWeights_);
+    targetWeightsQ16_ = originWeightsQ16_;
+    knobMorphActive_ = !atPureNode;
+    dirty_ = !atPureNode;
+    morphPos_ = atPureNode ? 1.0f : t;
+    originFrame_ = blendSlots(slotWeights_);
+    applyPatchFrame(originFrame_, state);
+    return true;
+}
+
 void SnapshotBank::notifyManualEdit(EngineControlState& state) noexcept {
     if (momentaryActive_ || knobMorphActive_) {
         originFrame_ = extractPatchFrame(state);

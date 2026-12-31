@@ -5,13 +5,12 @@
 #include "core/HudEnvelope.h"
 #include "core/LfoMath.h"
 #include "core/VoiceCircuit.h"
-#include "ui/FontSansAA.h"
 #include "ui/GraphStyle.h"
 #include "ui/HudCouplingView.h"
 #include "ui/HudFormat.h"
-#include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
 #include "ui/ScopeTraceMath.h"
+#include "ui/TypographyStyle.h"
 
 #include <cstring>
 
@@ -26,27 +25,32 @@ constexpr float kPanCenterX = 120.0f;
 constexpr float kPanHalfSpanX = 106.0f; // L100 = 14.0f, C = 120.0f, R100 = 226.0f
 
 // Steep-shouldered Cauchy-Lorentzian acoustic localization bell: (1 + (dx/w)^2)^-1.5
-// with smooth zero-toe so distant tails settle cleanly onto kPanYBot without baseline haze.
+// evaluated via prebaked 256-entry XIP LUT (zero per-column fastInvSqrt across 4-row slices).
 inline float evalPanBellY(float x, float cx, float apexH, float invW2) noexcept {
     const float dx = x - cx;
-    const float d = 1.0f + dx * dx * invW2;
-    const float invSqrtD = fastInvSqrt(d);
-    const float rawBell = invSqrtD * invSqrtD * invSqrtD;
-    const float bell = (rawBell > 0.012f) ? ((rawBell - 0.012f) * (1.0f / 0.988f)) : 0.0f;
+    const float tScaled = dx * dx * invW2 * kPanBellLutScale;
+    if (tScaled >= 255.0f) {
+        return kPanYBot;
+    }
+    const auto idx = static_cast<size_t>(tScaled);
+    const float frac = tScaled - static_cast<float>(idx);
+    const float a = static_cast<float>(kPanBellLut[idx]);
+    const float b = static_cast<float>(kPanBellLut[idx + 1u]);
+    const float bell = (a + frac * (b - a)) * (1.0f / 32768.0f);
     return clampf(kPanYBot - apexH * bell, kPanYTop, kPanYBot);
 }
 
 inline void shadePanoramaCurveSkirt(int y0, int y1, uint8_t* lumBuf, float cx, float apexH,
-                                    float invW2, float colScale,
+                                    float invW2, size_t xLo, size_t xHi, float colScale,
                                     CoProcYieldFn coProcYield) noexcept {
-    if (colScale <= 0.004f) {
+    if (colScale <= 0.004f || xLo > xHi) {
         return;
     }
-    float yA = evalPanBellY(0.0f, cx, apexH, invW2);
-    for (size_t colX = 0u; colX < kDisplayWidth; ++colX) {
-        yieldCoProcEvery(coProcYield, colX, 31u);
+    float yA = evalPanBellY(static_cast<float>(xLo), cx, apexH, invW2);
+    for (size_t colX = xLo; colX <= xHi; ++colX) {
+        yieldCoProcEvery(coProcYield, colX, 15u);
         const float yB = evalPanBellY(static_cast<float>(colX + 1u), cx, apexH, invW2);
-        shadeUnipolarGraphColumn(colX, yA, yB, kPanZeroRef, 74.0f, colScale, y0, y1, lumBuf);
+        shadeUnipolarGraphColumn(colX, yA, yB, kPanZeroRef, colScale, y0, y1, lumBuf);
         yA = yB;
     }
 }
@@ -63,9 +67,11 @@ constexpr float kPressPeakHoldSec = 1.2f;
 
 void HudGlobalViews::reset() noexcept {
     panX_ = {83.0f, 157.0f, 51.0f, 189.0f};
-    panLfoDepth_.fill(0.0f);
     apexH_.fill(88.0f);
     invWidth2_ = {0.0029f, 0.0035f, 0.0041f, 0.0049f};
+    panXLo_ = {0u, 77u, 0u, 127u};
+    panXHi_ = {163u, 237u, 118u, 239u};
+    panTopY_.fill(95u);
     focusWeight_.fill(0.0f);
     muteDim_.fill(0.0f);
     voicePhase01_ = {0.0f, 0.21f, 0.42f, 0.73f};
@@ -90,6 +96,7 @@ void HudGlobalViews::reset() noexcept {
 }
 
 void HudGlobalViews::clearImmediate() noexcept {
+    panAdjustVisQ8_.fill(0u);
     panPhase_ = 0.0f;
     couplingPhase_ = 0.0f;
     configPhase_ = 0.0f;
@@ -190,15 +197,13 @@ void HudGlobalViews::update(float dtClamped, const EngineControlState& control,
         couplingSmooth_ = slewScalar(couplingSmooth_, effCoupling, alphaCpl, 0.002f);
         couplingChaos_ = slewScalar(couplingChaos_, effChaos, alphaCpl, 0.002f);
 
-        const float pitchMode = control.global.pitchPressureMode ? 1.0f : 0.0f;
         std::array<float, kNumOscillators> liveHz{};
         std::array<bool, kNumOscillators> voiceMuted{};
         for (size_t v = 0u; v < kNumOscillators; ++v) {
             const VoiceParams& vp = control.voices[v];
             const float lfoA = lfoOutput[lfoBankIndex(v, 0u)];
             const float lfoB = lfoOutput[lfoBankIndex(v, 1u)];
-            const float pMul = computeVoicePitchRatio(control.voicePressure[v], pitchMode) *
-                               control.keyMod.voicePitchMul[v];
+            const float pMul = control.keyMod.voicePitchMul[v];
             const float dAmt = clampf(vp.drift, 0.0f, 1.0f);
             const float maxDriftOct = dAmt * (0.018f + 0.082f * dAmt * dAmt);
             const float driftMul = fastExp2(clampf(voiceDriftNorm[v], -1.0f, 1.0f) * maxDriftOct);
@@ -248,6 +253,7 @@ void HudGlobalViews::update(float dtClamped, const EngineControlState& control,
 
     if (!panActive) {
         if (panPhase_ <= 0.002f) {
+            panAdjustVisQ8_.fill(0u);
             primed_ = false;
         }
         return;
@@ -278,13 +284,6 @@ void HudGlobalViews::update(float dtClamped, const EngineControlState& control,
         const float livePan = applySpatialFocusPan(computeLiveVoicePan(vp, lfoA, lfoB), v,
                                                    control.global.monoCollapse, sf);
 
-        const float dA = computeLiveLfoADepth(vp, lfoB);
-        float modDepth = (vp.lfoTarget == LfoTarget::Pan) ? dA : 0.0f;
-        if (vp.lfoBTarget == LfoTarget::Pan) {
-            modDepth = clampf(modDepth + vp.lfoBDepth, 0.0f, 1.0f);
-        }
-        modDepth *= control.global.masterRun ? panScale : 0.0f;
-
         const float peakNorm =
             silentMute ? 0.0f : clampf(voicePeak[v] * (1.0f / 1.15f), 0.0f, 1.0f);
         const float tgtApexH =
@@ -300,26 +299,41 @@ void HudGlobalViews::update(float dtClamped, const EngineControlState& control,
         const float aGate = (control.keyMod.stutterDepth[v] > 1.0e-4f) ? alphaChop : alphaPos;
 
         panX_[v] = slewScalar(panX_[v], kPanCenterX + livePan * kPanHalfSpanX, alphaPos, 0.02f);
-        panLfoDepth_[v] = slewScalar(panLfoDepth_[v], modDepth, alphaPos, 0.002f);
         apexH_[v] = slewScalar(apexH_[v], tgtApexH, aGate, 0.02f);
         invWidth2_[v] = slewScalar(invWidth2_[v], tgtInvW2, alphaPos, 0.00002f);
+        const float bellSpanPx = 4.30f * fastInvSqrt(invWidth2_[v]);
+        const int xLo = static_cast<int>(panX_[v] - bellSpanPx) - 1;
+        const int xHi = static_cast<int>(panX_[v] + bellSpanPx) + 1;
+        panXLo_[v] = static_cast<uint8_t>((xLo < 0) ? 0 : ((xLo > 239) ? 239 : xLo));
+        panXHi_[v] = static_cast<uint8_t>((xHi < 0) ? 0 : ((xHi > 239) ? 239 : xHi));
+        const int topY = static_cast<int>(kPanYBot - apexH_[v]);
+        panTopY_[v] = static_cast<uint8_t>((topY < 26) ? 26 : ((topY > 183) ? 183 : topY));
         focusWeight_[v] = slewScalar(focusWeight_[v], tgtFocus, alphaFocus, 0.002f);
         muteDim_[v] = slewScalar(muteDim_[v], vc.inaudibleDim, aGate, 0.005f);
+        const bool wantDot = !monoCollapse_ && (((rawHud.activeAdjustMask >> v) & 1u) != 0u);
+        panAdjustVisQ8_[v] =
+            snapPan
+                ? (wantDot ? 255u : 0u)
+                : static_cast<uint8_t>(
+                      stepHudFadeLinear(static_cast<float>(panAdjustVisQ8_[v]) * (1.0f / 255.0f),
+                                        wantDot, dtClamped) *
+                          255.0f +
+                      0.5f);
     }
 }
 
 void HudGlobalViews::compositePanStageStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
                                             uint16_t* linScratch, float effPanAlpha01,
-                                            uint8_t alpha8, const HudState& hud,
+                                            uint8_t alpha8, uint8_t uiAlpha8, const HudState& hud,
                                             CoProcYieldFn coProcYield) const noexcept {
-    (void)hud;
-    if (alpha8 == 0u || y1 <= kGraphStripMinY1 || y0 >= kGraphStripMaxY0) {
+    if ((alpha8 == 0u && uiAlpha8 == 0u) || y1 <= kGraphStripMinY1 || y0 >= kGraphStripMaxY0) {
         return;
     }
 
     const MonoStripCanvas cv{lumBuf, y0, y1, alpha8};
+    const MonoStripCanvas pickupCv{lumBuf, y0, y1, uiAlpha8};
 
-    // 1. Canonical edge-to-edge baseline filament (y = 186, shared with FILTER & LEVEL)
+    // 1. Canonical edge-to-edge baseline filament (y = 183, shared with FILTER & LEVEL)
     drawGraphBaseline(cv);
     if (!monoCollapse_) {
         drawGraphGuideSlit(cv, kPanCenterX, 36.0f);
@@ -333,14 +347,14 @@ void HudGlobalViews::compositePanStageStrip(int y0, int y1, uint16_t stripHeight
             for (size_t v = 0u; v < kNumOscillators; ++v) {
                 const float fW = clampf(focusWeight_[v], 0.0f, 1.0f);
                 const bool isPrimary = (fW >= 0.5f);
-                if ((pass == 0 && isPrimary) || (pass == 1 && !isPrimary)) {
+                if ((pass == 0 && isPrimary) || (pass == 1 && !isPrimary) ||
+                    y1 <= static_cast<int>(panTopY_[v])) {
                     continue;
                 }
-                const float activeW = 1.0f - 0.78f * clampf(muteDim_[v], 0.0f, 1.0f);
-                const float spotScale = 0.16f + 0.76f * fW;
-                const float baseFill = 0.34f + hF * (spotScale - 0.34f);
+                const float colScale =
+                    evalOverlappingVoiceFillScale(hF, fW, muteDim_[v], effPanAlpha01);
                 shadePanoramaCurveSkirt(y0, y1, lumBuf, panX_[v], apexH_[v], invWidth2_[v],
-                                        baseFill * activeW * effPanAlpha01, coProcYield);
+                                        panXLo_[v], panXHi_[v], colScale, coProcYield);
             }
         }
     }
@@ -351,18 +365,21 @@ void HudGlobalViews::compositePanStageStrip(int y0, int y1, uint16_t stripHeight
         std::memset(linScratch, 0,
                     static_cast<size_t>(stripHeight) * kDisplayWidth * sizeof(uint16_t));
         for (size_t v = 0u; v < kNumOscillators; ++v) {
-            const float activeW = 1.0f - 0.76f * clampf(muteDim_[v], 0.0f, 1.0f);
-            const float fW = clampf(focusWeight_[v], 0.0f, 1.0f);
-            const float spotWgt = 0.28f + 0.76f * fW;
-            const float weight = (0.62f + hF * (spotWgt - 0.62f)) * activeW * effPanAlpha01;
+            if (y1 <= static_cast<int>(panTopY_[v]) - 4) {
+                continue;
+            }
+            const float weight =
+                evalVoiceSpinePhotonWeight(hF, focusWeight_[v], muteDim_[v], effPanAlpha01);
             if (weight <= 0.004f) {
                 continue;
             }
             const float cx = panX_[v];
             const float apexH = apexH_[v];
             const float invW2 = invWidth2_[v];
-            float yA = evalPanBellY(0.0f, cx, apexH, invW2);
-            for (size_t colX = 0u; colX < kDisplayWidth; ++colX) {
+            const size_t xLo = panXLo_[v];
+            const size_t xHi = panXHi_[v];
+            float yA = evalPanBellY(static_cast<float>(xLo), cx, apexH, invW2);
+            for (size_t colX = xLo; colX <= xHi; ++colX) {
                 yieldCoProcEvery(coProcYield, colX, 31u);
                 const float yB = evalPanBellY(static_cast<float>(colX + 1u), cx, apexH, invW2);
                 splatUnipolarGraphSegment(colX, yA, yB, weight, y0, y1, linScratch);
@@ -383,19 +400,22 @@ void HudGlobalViews::compositePanStageStrip(int y0, int y1, uint16_t stripHeight
             const float dim = clampf(muteDim_[v], 0.0f, 1.0f);
             const float cx = panX_[v];
             const float apexY = evalPanBellY(cx, cx, apexH_[v], invWidth2_[v]);
-            const float modD = panLfoDepth_[v];
 
-            if (modD > 0.01f && dim < 0.90f) {
-                const float spotBeacon = 0.52f + 0.48f * fW;
-                const float beaconInt = (0.84f + hF * (spotBeacon - 0.84f)) * (1.0f - 0.58f * dim);
-                cv.drawLfoPhaseBeacon(cx, apexY, beaconInt, 0.35f + 0.65f * modD);
-            } else {
+            if (!monoCollapse_ && hud.pickupAlphaQ8[v] > 0u) {
+                const float pSigned =
+                    static_cast<float>(hud.pickupPos7[v] & 0x7Fu) * (2.0f / 127.0f) - 1.0f;
+                drawPickupFocusDot(pickupCv, kPanCenterX + pSigned * kPanHalfSpanX, apexY,
+                                   hud.pickupAlphaQ8[v], hud.pickupTightQ8[v]);
+            }
+            if (panAdjustVisQ8_[v] > 1u) {
+                const float vis =
+                    smoothstep01(static_cast<float>(panAdjustVisQ8_[v]) * (1.0f / 255.0f));
                 const float spotBeadInt = 0.38f + 0.60f * fW;
                 const float beadInt = clampf(
                     (0.78f + hF * (spotBeadInt - 0.78f)) * (1.0f - 0.60f * dim), 0.22f, 1.0f);
                 const float spotBeadRad = 1.50f + 0.75f * fW;
                 const float beadRad = 1.85f + hF * (spotBeadRad - 1.85f);
-                cv.drawOpticalBead(cx, apexY, beadInt, beadRad);
+                pickupCv.drawOpticalBead(cx, apexY, beadInt * vis, beadRad);
             }
         }
     }
@@ -413,9 +433,6 @@ void HudGlobalViews::compositeRailCouplingStrip(int y0, int y1, uint16_t stripHe
 namespace {
 
 void compositeConfigSubViewStrip(const MonoStripCanvas& cv, const HudState& hud) noexcept {
-    constexpr uint8_t kSubtitleLum = 220u;
-    constexpr uint8_t kBodyLum = 174u;
-
     if (isResetConfirmSubView(hud.configSubView) || isResetDoneSubView(hud.configSubView)) {
         const size_t selIdx = (hud.configSubView == ConfigSubView::CleanInitConfirm ||
                                hud.configSubView == ConfigSubView::CleanInitDone)
@@ -446,22 +463,22 @@ void compositeConfigSubViewStrip(const MonoStripCanvas& cv, const HudState& hud)
                         }
                     }
                 }
-                cv.drawSansFlushLeft(kFontSansMedium, 16, ry + 5,
+                cv.drawSansFlushLeft(kTypoDataFont, 16, ry + 5,
                                      (r == 0u) ? "Factory Presets" : "Clean Init",
-                                     sel ? 255u : 174u, 0);
+                                     sel ? kTypoActiveLum : kTypoRestLum, 0);
 
                 char pctBuf[12]{};
                 const char* rightStr = (r == 0u) ? "RESET >" : "INIT >";
-                uint8_t rightLum = sel ? 196u : 120u;
+                uint8_t rightLum = sel ? kTypoSectionHeadingLum : kTypoFooterLum;
                 if (sel && isDone) {
                     rightStr = "DONE";
-                    rightLum = 255u;
+                    rightLum = kTypoActiveLum;
                 } else if (sel && clampedTicks > 0u) {
                     formatPercent(pctBuf, sizeof(pctBuf), norm);
                     rightStr = pctBuf;
-                    rightLum = 255u;
+                    rightLum = kTypoActiveLum;
                 }
-                cv.drawSansRight(kFontSansMedium, 224, ry + 5, rightStr, rightLum, 0);
+                cv.drawSansRight(kTypoDataFont, 224, ry + 5, rightStr, rightLum, 0);
 
                 if (sel) {
                     const float yLine = static_cast<float>(ry) + 22.0f;
@@ -489,8 +506,8 @@ void compositeConfigSubViewStrip(const MonoStripCanvas& cv, const HudState& hud)
                                : std::array<const char*, 3>{"INIT NO FX", "EMPTY", "KEEP"};
             for (size_t i = 0u; i < 3u; ++i) {
                 const int sy = 124 + static_cast<int>(i) * 20;
-                cv.drawSansFlushLeft(kFontSansSmall, 16, sy, kKeys[i], 116u, 0);
-                cv.drawSansRight(kFontSansSmall, 224, sy, vals[i], 196u, 0);
+                cv.drawSansFlushLeft(kTypoLabelFont, 16, sy, kKeys[i], kTypoFooterLum, 0);
+                cv.drawSansRight(kTypoLabelFont, 224, sy, vals[i], kTypoRestLum, 0);
             }
         }
 
@@ -501,27 +518,26 @@ void compositeConfigSubViewStrip(const MonoStripCanvas& cv, const HudState& hud)
             const char* line2 =
                 isDone ? "TURN SELECT TO SWITCH" : "TURN LEFT FOR BACK, SELECT TO SWITCH";
             static_assert(
-                measureSansText(kFontSansSmall, "TURN LEFT FOR BACK, SELECT TO SWITCH", 0) <= 224,
+                measureSansText(kTypoFooterFont, "TURN LEFT FOR BACK, SELECT TO SWITCH", 0) <= 224,
                 "FACTORY RESET footer must fit inside 240 px width");
-            cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine1Y, line1,
-                                kKeybedFooterLine1Lum, 0);
-            cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterLine2Y, line2,
-                                kKeybedFooterLine2Lum, 0);
+            cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine1Y, line1, kTypoSubtitleLum,
+                                0);
+            cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine2Y, line2, kTypoFooterLum, 0);
         }
         return;
     }
 
-    // ConfigSubView::Credits ("ABOUT" — aligned to kConfigMenuLeftX = 16 matching menu options)
-    constexpr int kAboutLeftX = 16;
-    cv.drawSansFlushLeft(kFontSansMedium, kAboutLeftX, 46, "4-Oscillator Drone Synthesizer",
-                         kSubtitleLum);
-    cv.drawSansFlushLeft(kFontSansMedium, kAboutLeftX, 78, "By Miguel Hern\xC3\xA1ndez Domenech",
-                         kBodyLum);
-    cv.drawSansFlushLeft(kFontSansMedium, kAboutLeftX, 102, "GPL-3.0  /  2026  /  Dinghy HAL",
-                         kBodyLum);
-    cv.drawSansFlushLeft(kFontSansMedium, kAboutLeftX, 126, "Guide: noisexrecords.com/ruido",
-                         kBodyLum);
-    cv.drawSansFlushLeft(kFontSansMedium, kAboutLeftX, 150, "github.com/miguelhd/ruido", kBodyLum);
+    // ConfigSubView::Credits ("ABOUT" — aligned to kTypoAboutLeftX = 16 matching menu options)
+    cv.drawSansFlushLeft(kTypoSectionHeadingFont, kTypoAboutLeftX, kTypoAboutTaglineY,
+                         "4-Oscillator Drone Synthesizer", kTypoSectionHeadingLum);
+    cv.drawSansFlushLeft(kTypoLabelFont, kTypoAboutLeftX, kTypoAboutAuthorY,
+                         "By Miguel Hern\xC3\xA1ndez Domenech", kTypoRestLum);
+    cv.drawSansFlushLeft(kTypoSubtitleFont, kTypoAboutLeftX, kTypoAboutLicenseY,
+                         "GPL-3.0  /  2026  /  Dinghy HAL", kTypoSubtitleLum);
+    cv.drawSansFlushLeft(kTypoSubtitleFont, kTypoAboutLeftX, kTypoAboutGuideY,
+                         "Guide: noisexrecords.com/ruido", kTypoSubtitleLum);
+    cv.drawSansFlushLeft(kTypoSubtitleFont, kTypoAboutLeftX, kTypoAboutRepoY,
+                         "github.com/miguelhd/ruido", kTypoSubtitleLum);
 }
 
 } // namespace
@@ -534,7 +550,8 @@ void HudGlobalViews::compositeGlobalConfigStrip(int y0, int y1, uint8_t* lumBuf,
         return;
     }
     const MonoStripCanvas cv{lumBuf, y0, y1, alpha8};
-    if (hud.configSubView != ConfigSubView::List) {
+    const bool isMidiList = (hud.configSubView == ConfigSubView::Midi);
+    if (hud.configSubView != ConfigSubView::List && !isMidiList) {
         compositeConfigSubViewStrip(cv, hud);
         if (coProcYield != nullptr) {
             coProcYield();
@@ -548,8 +565,9 @@ void HudGlobalViews::compositeGlobalConfigStrip(int y0, int y1, uint8_t* lumBuf,
     constexpr int kRowStartY = 45;
     constexpr int kRowPitch = 28;
 
-    const size_t total = kNumGlobalConfigItems;
-    const size_t cursor = (hud.configCursor < total) ? static_cast<size_t>(hud.configCursor) : 0u;
+    const size_t total = isMidiList ? kNumMidiConfigItems : kNumGlobalConfigItems;
+    const uint8_t rawCursor = isMidiList ? hud.midiConfigCursor : hud.configCursor;
+    const size_t cursor = (rawCursor < total) ? static_cast<size_t>(rawCursor) : 0u;
     size_t firstRow = 0u;
     if (total > kMaxVisibleRows && cursor >= kMaxVisibleRows - 1u) {
         firstRow = cursor - (kMaxVisibleRows - 2u);
@@ -562,7 +580,6 @@ void HudGlobalViews::compositeGlobalConfigStrip(int y0, int y1, uint8_t* lumBuf,
 
     for (size_t r = 0u; r < visibleCount; ++r) {
         const size_t itemIdx = firstRow + r;
-        const auto itemId = static_cast<ConfigItemId>(itemIdx);
         const int ry = kRowStartY + static_cast<int>(r) * kRowPitch;
         if (ry + kRowPitch < y0 - 2 || ry > y1 + 2) {
             continue;
@@ -584,18 +601,25 @@ void HudGlobalViews::compositeGlobalConfigStrip(int y0, int y1, uint8_t* lumBuf,
             }
         }
 
-        const char* itemLbl = globalConfigItemLabel(itemId);
-        const char* valLbl = globalConfigValueLabel(itemId, hud.config, control.global);
-        const uint8_t rowLum = selected ? 255u : 174u;
-        if (selected && itemId == ConfigItemId::PressureTouch && noPressureHoldSec_ > 0.0f) {
-            // An on/off key (SOLO/MUTE/FREEZE) was touched: say so plainly across the whole row.
-            cv.drawSansFlushLeft(kFontSansMedium, 16, ry + 5, "Not Pressure Sensitive", rowLum, 0);
+        const char* itemLbl = isMidiList
+                                  ? midiConfigItemLabel(static_cast<MidiConfigItemId>(itemIdx))
+                                  : globalConfigItemLabel(static_cast<ConfigItemId>(itemIdx));
+        const char* valLbl =
+            isMidiList ? midiConfigValueLabel(static_cast<MidiConfigItemId>(itemIdx), hud.config)
+                       : globalConfigValueLabel(static_cast<ConfigItemId>(itemIdx), hud.config,
+                                                control.global);
+        const bool isPressureRow =
+            !isMidiList && (static_cast<ConfigItemId>(itemIdx) == ConfigItemId::PressureTouch);
+        const uint8_t rowLum = selected ? kTypoActiveLum : kTypoRestLum;
+        if (selected && isPressureRow && noPressureHoldSec_ > 0.0f) {
+            // An on/off switch key (MUTE/SOLO/LATCH/TAP/SHIFT) was touched: say so across the row.
+            cv.drawSansFlushLeft(kTypoDataFont, 16, ry + 5, "Not Pressure Sensitive", rowLum, 0);
         } else {
-            cv.drawSansFlushLeft(kFontSansMedium, 16, ry + 5, itemLbl, rowLum, 0);
-            cv.drawSansRight(kFontSansMedium, 224, ry + 5, valLbl, rowLum, 0);
+            cv.drawSansFlushLeft(kTypoDataFont, 16, ry + 5, itemLbl, rowLum, 0);
+            cv.drawSansRight(kTypoDataFont, 224, ry + 5, valLbl, rowLum, 0);
         }
 
-        if (selected && itemId == ConfigItemId::PressureTouch && pressMeterPhase_ > 0.002f) {
+        if (selected && isPressureRow && pressMeterPhase_ > 0.002f) {
             const auto meterA8 =
                 static_cast<uint8_t>(pressMeterPhase_ * static_cast<float>(alpha8) + 0.5f);
             const MonoStripCanvas mcv{lumBuf, y0, y1, meterA8};
@@ -616,12 +640,21 @@ void HudGlobalViews::compositeGlobalConfigStrip(int y0, int y1, uint8_t* lumBuf,
             coProcYield();
         }
     }
-    if (y1 > 200 && y0 < 224) {
-        static_assert(measureSansText(kFontSansSmall, "SELECT FOR ROW, ALGORITHM TO EDIT", 0) <=
+    if (isMidiList) {
+        if (y1 > 200 && y0 < 234) {
+            static_assert(measureSansText(kTypoFooterFont, "PRESS GLO TO GO BACK", 0) <= 224,
+                          "MIDI CONFIG footer must fit inside 240 px width");
+            cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine1Y,
+                                "SELECT FOR ROW, ALGORITHM TO EDIT", kTypoSubtitleLum, 0);
+            cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterLine2Y, "PRESS GLO TO GO BACK",
+                                kTypoFooterLum, 0);
+        }
+    } else if (y1 > 200 && y0 < 224) {
+        static_assert(measureSansText(kTypoFooterFont, "SELECT FOR ROW, ALGORITHM TO EDIT", 0) <=
                           224,
                       "GLOBAL CONFIG footer must fit inside 240 px width");
-        cv.drawSansCentered(kFontSansSmall, 120, kKeybedFooterSingleY,
-                            "SELECT FOR ROW, ALGORITHM TO EDIT", kKeybedFooterLine1Lum, 0);
+        cv.drawSansCentered(kTypoFooterFont, 120, kTypoFooterSingleY,
+                            "SELECT FOR ROW, ALGORITHM TO EDIT", kTypoFooterLum, 0);
     }
 }
 

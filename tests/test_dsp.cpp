@@ -971,10 +971,8 @@ void testClicklessTransitionsAndMonoPoly() {
     }
     pressureRms = std::sqrt(pressureRms / static_cast<double>(rmsSamples));
 
-    // Verify Keys 5-8 pressure NEVER changes pitch in default Filter/LPG mode (0.000 Hz shift),
-    // and smoothly bends pitch (+24 semitones -> 4.0x frequency) when SEL selects Pitch Bend mode
-    auto measureOsc1PeriodSamples = [&](float pressureVal, bool pitchMode) -> double {
-        st.global.pitchPressureMode = pitchMode;
+    // Verify FILTER 1-4 pressure NEVER changes oscillator pitch (0.000 Hz shift).
+    auto measureOsc1PeriodSamples = [&](float pressureVal) -> double {
         st.voices[0].muted = false;
         st.voices[0].lpCutoffHz = 28000.0f;
         st.voicePressure[0] = pressureVal;
@@ -1003,15 +1001,13 @@ void testClicklessTransitionsAndMonoPoly() {
         return static_cast<double>(lastEdge - firstEdge) / static_cast<double>(edgeCount - 1u);
     };
 
-    const double periodNoPress = measureOsc1PeriodSamples(0.0f, false);
-    const double periodFilterPress = measureOsc1PeriodSamples(1.0f, false);
-    const double periodPitchPress = measureOsc1PeriodSamples(1.0f, true);
-    const double pitchRatio = periodNoPress / periodPitchPress;
+    const double periodNoPress = measureOsc1PeriodSamples(0.0f);
+    const double periodFilterPress = measureOsc1PeriodSamples(1.0f);
 
     std::printf("  Max step delta = %.5f, MONO L==R = %s, LPG RMS = %.3f, "
-                "dPeriod = %.6f smp, bend = %.3fx\n",
+                "dPeriod = %.6f smp\n",
                 static_cast<double>(maxStepDelta), monoBitIdentical ? "YES" : "NO", pressureRms,
-                std::fabs(periodFilterPress - periodNoPress), pitchRatio);
+                std::fabs(periodFilterPress - periodNoPress));
     EXPECT_TRUE(maxStepDelta < 0.05f, "Audible click discontinuity detected (delta=%.5f)",
                 static_cast<double>(maxStepDelta));
     EXPECT_TRUE(monoBitIdentical, "MONO output collapse did not yield L == R");
@@ -1019,9 +1015,6 @@ void testClicklessTransitionsAndMonoPoly() {
     EXPECT_TRUE(std::fabs(periodFilterPress - periodNoPress) < 1.0e-9,
                 "Filter-mode pressure altered oscillator frequency (period %.6f vs %.6f)",
                 periodNoPress, periodFilterPress);
-    EXPECT_TRUE(std::fabs(pitchRatio - 4.0) < 0.04,
-                "SEL Pitch-Bend mode failed expected +24 st (4.0x) bend ratio (got %.4f)",
-                pitchRatio);
 
     // Verify fading a muted high-amplitude (0.90) voice up from 0% via GLO never blips upward
     st = makeRunningDefaultState();
@@ -3456,6 +3449,16 @@ void testFm1TpdfDitherSpscRingAndUsbDriftResampler() {
                 dualEngine.controlBus().publish(twoSt);
                 soloEngine.snapParametersToLatest();
                 dualEngine.snapParametersToLatest();
+            } else if (blk == 250) {
+                // Exercise `heavyCore1PreFilter` 6+2 CircuitLab split (`XMod` + `Crush` + `Ring`)
+                auto heavySt = st;
+                heavySt.keyMod.xmodDepth[0] = 0.85f;
+                heavySt.keyMod.crushDepth[1] = 0.70f;
+                heavySt.keyMod.ringModMix = 0.65f;
+                soloEngine.controlBus().publish(heavySt);
+                dualEngine.controlBus().publish(heavySt);
+                soloEngine.snapParametersToLatest();
+                dualEngine.snapParametersToLatest();
             }
             soloEngine.processBlock(soloL.data(), soloR.data(), ruido::kBlockFrames);
             dualEngine.processBlock(dualL.data(), dualR.data(), ruido::kBlockFrames);
@@ -3466,6 +3469,34 @@ void testFm1TpdfDitherSpscRingAndUsbDriftResampler() {
                 maxDiff = std::max(maxDiff, std::fabs(soloR[i] - dualR[i]));
             }
         }
+
+        // Also verify continuous cross-block streaming (`keepTailInFlight = true`) bit-identity
+        // across 200 blocks under full 4-voice XMod + Crush + Ring + Dual-NL ZDF load:
+        auto streamSt = st;
+        for (size_t v = 0u; v < ruido::kNumOscillators; ++v) {
+            streamSt.keyMod.xmodDepth[v] = 0.55f;
+            streamSt.keyMod.crushDepth[v] = 0.55f;
+        }
+        streamSt.keyMod.ringModMix = 0.85f;
+        soloEngine.init(ruido::kBaseSampleRate);
+        dualEngine.init(ruido::kBaseSampleRate);
+        dualEngine.core().attachFilterCoProcessor(&coProc);
+        soloEngine.controlBus().publish(streamSt);
+        dualEngine.controlBus().publish(streamSt);
+        soloEngine.snapParametersToLatest();
+        dualEngine.snapParametersToLatest();
+        for (int blk = 0; blk < 200; ++blk) {
+            soloEngine.processBlock(soloL.data(), soloR.data(), ruido::kBlockFrames);
+            dualEngine.core().processBlock(dualEngine.sharedBuses(), dualL.data(), dualR.data(),
+                                           ruido::kBlockFrames, /*keepTailInFlight=*/true);
+            soloEngine.scopeBuffer().popBatch(drain.data(), drain.size());
+            dualEngine.scopeBuffer().popBatch(drain.data(), drain.size());
+            for (size_t i = 0u; i < ruido::kBlockFrames; ++i) {
+                maxDiff = std::max(maxDiff, std::fabs(soloL[i] - dualL[i]));
+                maxDiff = std::max(maxDiff, std::fabs(soloR[i] - dualR[i]));
+            }
+        }
+        dualEngine.core().drainInFlightSpan();
         coProc.setHelperArmed(false);
         stopHelper.store(true, std::memory_order_relaxed);
         helperThread.join();
@@ -3655,6 +3686,28 @@ void testModularMidiLpgAndPitchOverlayDsp() {
         EXPECT_TRUE(at125msRms < sustainBodyRms * 0.06,
                     "120 ms TAIL should finish decaying by ~125 ms (sus=%.5f, 125ms=%.5f)",
                     sustainBodyRms, at125msRms);
+
+        // Soft keyboard velocity (vel=18/127) on high C5 (523.25 Hz) over a warm C2 bass LPF patch
+        // (65.41 Hz root, 680 Hz LPF) speaks clearly thanks to 75% LPF keytracking + raised VCA
+        // floor
+        ruido::EngineControlState softHiSt = makeRunningDefaultState();
+        softHiSt.voices[0].frequencyHz = 65.41f;
+        softHiSt.voices[0].lpCutoffHz = 680.0f;
+        softHiSt.voices[0].lpResonance = 0.45f;
+        softHiSt.voices[1].muted = true;
+        softHiSt.voices[2].muted = true;
+        softHiSt.voices[3].muted = true;
+        softHiSt.midi.gatedVoiceMask = 0x0Fu;
+        softHiSt.midi.gateHeldMask = 0x01u;
+        softHiSt.midi.voiceFreqHz[0] = 523.25f; // C5 (+3 octaves above C2)
+        softHiSt.midi.voiceVelocity[0] = 18.0f / 127.0f;
+        softHiSt.midi.voiceStrikeSeq[0] = 11u;
+        engine.reset();
+        engine.controlBus().publish(softHiSt);
+        (void)runRms(12);
+        const double softHiRms = runRms(24);
+        EXPECT_TRUE(softHiRms > 0.045,
+                    "Soft high-register MIDI note muffled behind bass LPF (rms=%.5f)", softHiRms);
     }
 
     // 4. Loudness parity at fixed SQ-1 velocity (64/127 ~= 0.504): CHORD DRONE vs CHORD GATE vs

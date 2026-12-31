@@ -49,11 +49,6 @@ class HudSceneView {
                keyLoop_.hasResidualPhase();
     }
 
-    float savePhase() const noexcept { return savePhase_; }
-    float morphPhase() const noexcept { return morphPhase_; }
-    float autoPatchPhase() const noexcept { return autoPatch_.phase(); }
-    float keyLoopPhase() const noexcept { return keyLoop_.phase(); }
-
     void update(float dtClamped, const EngineControlState& control,
                 const HudState& effectiveHud) noexcept;
 
@@ -65,21 +60,9 @@ class HudSceneView {
                                    const HudState& frameHud,
                                    void (*coProcYield)() noexcept = nullptr) const noexcept;
 
-    void compositeAutoPatchStrip(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
-                                 uint16_t* linScratch, uint8_t uiAlpha8, uint8_t vizAlpha8,
-                                 const EngineControlState& control, const HudState& frameHud,
-                                 const LfoSignalArray& lfoOutput,
-                                 const std::array<float, kNumOscillators>& voicePeak,
-                                 void (*coProcYield)() noexcept = nullptr) const noexcept {
-        autoPatch_.compositeStrip(y0, y1, stripHeight, lumBuf, linScratch, uiAlpha8, vizAlpha8,
-                                  control, frameHud, lfoOutput, voicePeak, coProcYield);
-    }
-
     void compositeAllStrips(int y0, int y1, uint16_t stripHeight, uint8_t* lumBuf,
                             uint16_t* linScratch, float hudAlpha01, float vizGain01,
                             const EngineControlState& control, const HudState& frameHud,
-                            const LfoSignalArray& lfoOutput,
-                            const std::array<float, kNumOscillators>& voicePeak,
                             void (*coProcYield)() noexcept = nullptr) const noexcept;
 
   private:

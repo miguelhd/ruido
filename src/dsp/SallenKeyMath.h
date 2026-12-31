@@ -23,7 +23,6 @@ inline constexpr float kHpOta2Rail = (15.0f / 8.0f) * 1.080f;
 inline constexpr float kInvHpOta2Rail = 1.0f / kHpOta2Rail;
 
 inline constexpr float kLpOta1Rail = (15.0f / 8.0f) * 1.080f;
-inline constexpr float kInvLpOta1Rail = 1.0f / kLpOta1Rail;
 inline constexpr float kLpOta2Pos = (15.0f / 8.0f) * 1.108f;
 inline constexpr float kLpOta2Neg = (15.0f / 8.0f) * 1.052f;
 

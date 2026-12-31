@@ -2,10 +2,10 @@
 #include "core/RuidoController.h"
 #include "core/SnapshotBank.h"
 #include "dsp/DroneEngine.h"
-#include "ui/FontSansAA.h"
 #include "ui/HudKeybedView.h"
 #include "ui/MonoCanvas.h"
 #include "ui/ScopeHudRenderer.h"
+#include "ui/TypographyStyle.h"
 
 #include <array>
 #include <cstdio>
@@ -289,8 +289,10 @@ struct Harness {
 
             // Top header matching KEYBOARD screens (`KEYBOARD` + `STEREO`)
             if (iy0 < 24) {
-                cv.drawSans(ruido::kFontSansBold, 10, 6, "KEYBOARD", 255u, 0);
-                cv.drawSansRight(ruido::kFontSansSmall, 230, 6, "STEREO", 168u, 1);
+                cv.drawSans(ruido::kTypoScreenTitleFont, 10, ruido::kTypoHeaderY, "KEYBOARD",
+                            ruido::kTypoActiveLum, 0);
+                cv.drawSansRight(ruido::kTypoLabelFont, 230, ruido::kTypoHeaderSmallY, "STEREO",
+                                 ruido::kTypoRestLum, 0);
             }
 
             // Right-bay top callouts: LATCH & SHIFT only
@@ -299,11 +301,11 @@ struct Harness {
                 const float latchLum = 56.0f + 92.0f * blackGlow[ruido::kHoldBlackKeyIdx];
                 const float shiftKeyX = ruido::blackKeyDiagramCenterX(ruido::kShiftBlackKeyIdx);
                 const float shiftLum = 56.0f + 92.0f * blackGlow[ruido::kShiftBlackKeyIdx];
-                cv.drawSansCentered(ruido::kFontSansSmall, static_cast<int>(latchKeyX + 0.5f), 72,
-                                    "LATCH", 214u, 0);
+                cv.drawSansCentered(ruido::kTypoLabelFont, static_cast<int>(latchKeyX + 0.5f), 72,
+                                    "LATCH", ruido::kTypoRestLum, 0);
                 cv.drawVerticalSlit(latchKeyX, 84.5f, 89.6f, latchLum);
-                cv.drawSansCentered(ruido::kFontSansSmall, static_cast<int>(shiftKeyX + 0.5f), 72,
-                                    "SHIFT", 214u, 0);
+                cv.drawSansCentered(ruido::kTypoLabelFont, static_cast<int>(shiftKeyX + 0.5f), 72,
+                                    "SHIFT", ruido::kTypoRestLum, 0);
                 cv.drawVerticalSlit(shiftKeyX, 84.5f, 89.6f, shiftLum);
             }
 
@@ -324,8 +326,8 @@ struct Harness {
                                     brkLum);
                 cv.drawVerticalSlit(xR, ruido::kKeybedBracketTickTopY, ruido::kKeybedBracketY,
                                     brkLum);
-                cv.drawSansCentered(ruido::kFontSansSmall, static_cast<int>(cxF + 0.5f),
-                                    ruido::kKeybedBracketLabelY, "MUTE", 222u, 0);
+                cv.drawSansCentered(ruido::kTypoLabelFont, static_cast<int>(cxF + 0.5f),
+                                    ruido::kKeybedBracketLabelY, "MUTE", ruido::kTypoRestLum, 0);
             }
 
             for (int sy = 0; sy < static_cast<int>(ruido::kScanlineStripHeight); ++sy) {

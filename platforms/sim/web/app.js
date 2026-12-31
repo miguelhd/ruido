@@ -5,37 +5,6 @@ import { LFO_TARGET_NAMES, WASM_SUMMARY, WASM_TELEMETRY } from './wasm-abi.js';
 const DISPLAY_W = 240;
 const DISPLAY_H = 240;
 
-// Exact F3 (MIDI 53) .. G5 (MIDI 79) 27-key mapping of the physical M-VAVE FM-1 keybed
-const MIDI_KEYBED_MAP = [
-  { kind: 'white', idx: 0 },  // 53 F3
-  { kind: 'black', idx: 0 },  // 54 F#3 (OP1)
-  { kind: 'white', idx: 1 },  // 55 G3
-  { kind: 'black', idx: 1 },  // 56 G#3 (OP2)
-  { kind: 'white', idx: 2 },  // 57 A3
-  { kind: 'black', idx: 2 },  // 58 A#3 (OP3)
-  { kind: 'white', idx: 3 },  // 59 B3
-  { kind: 'white', idx: 4 },  // 60 C4  (Pressure Pad 1)
-  { kind: 'black', idx: 3 },  // 61 C#4 (OP4)
-  { kind: 'white', idx: 5 },  // 62 D4  (Pressure Pad 2)
-  { kind: 'black', idx: 4 },  // 63 D#4 (OP5 Unassigned)
-  { kind: 'white', idx: 6 },  // 64 E4  (Pressure Pad 3)
-  { kind: 'white', idx: 7 },  // 65 F4  (Pressure Pad 4)
-  { kind: 'black', idx: 5 },  // 66 F#4 (OP6 Pan)
-  { kind: 'white', idx: 8 },  // 67 G4  (Snap 1)
-  { kind: 'black', idx: 6 },  // 68 G#4 (PIT)
-  { kind: 'white', idx: 9 },  // 69 A4  (Snap 2)
-  { kind: 'black', idx: 7 },  // 70 A#4 (GLO Global)
-  { kind: 'white', idx: 10 }, // 71 B4  (Snap 3)
-  { kind: 'white', idx: 11 }, // 72 C5  (Snap 4)
-  { kind: 'black', idx: 8 },  // 73 C#5 (MONO)
-  { kind: 'white', idx: 12 }, // 74 D5  (Snap 5)
-  { kind: 'black', idx: 9 },  // 75 D#5 (POLY)
-  { kind: 'white', idx: 13 }, // 76 E5  (Snap 6)
-  { kind: 'white', idx: 14 }, // 77 F5  (Snap 7)
-  { kind: 'black', idx: 10 }, // 78 F#5 (Scope Freeze)
-  { kind: 'white', idx: 15 }, // 79 G5  (Snap 8)
-];
-
 let wasmBytes = null;
 let uiWasm = null;
 let uiMem = null;
@@ -234,7 +203,6 @@ function syncAriaFromSummary() {
   const couplingPct = Math.round(s[WASM_SUMMARY.CIRCUIT_COUPLING] * 100);
   const mono = s[WASM_SUMMARY.MONO_COLLAPSE] > 0.5;
   const run = s[WASM_SUMMARY.MASTER_RUN] > 0.5;
-  const pitchMode = s[WASM_SUMMARY.PITCH_PRESSURE_MODE] > 0.5;
   const saveArmed = s[WASM_SUMMARY.SAVE_ARMED] > 0.5;
   const lfoOpen = s[WASM_SUMMARY.LFO_PAGE_OPEN] > 0.5;
   const lfoVoiceFocus = Math.round(s[WASM_SUMMARY.LFO_VOICE_FOCUS]);
@@ -299,7 +267,6 @@ function syncAriaFromSummary() {
   };
   setPressed('[data-black="8"]', mono);
   setPressed('[data-black="9"]', !mono);
-  setPressed('[data-button="3"]', pitchMode);
   setPressed('[data-button="5"]', lfoOpen);
   setPressed(
     '[data-button="12"]',
@@ -589,7 +556,7 @@ function bindButtonsAndKeybed() {
     });
   });
 
-  // 16 Bottom White Silicone Keys (all 16 momentary + continuous pressure)
+  // 16 Bottom White Silicone Keys (Keys 1-12 continuous pressure, Keys 13-16 digital switches)
   document.querySelectorAll('.white-key').forEach((keyEl) => {
     const wIdx = Number(keyEl.dataset.white);
 
@@ -687,9 +654,9 @@ function bindComputerKeyboard() {
     BracketRight: 1, // OCT+ (momentary Coarse knob rate)
     Equal: 1,        // OCT+ (momentary Coarse knob rate)
     KeyQ: 2,         // FX (Per-Voice MS-20 Dual Filter Page toggle)
-    KeyW: 3,         // SEL (Stateless Keyboard Model Toast)
-    KeyL: 5,         // LFO (Per-Voice LFO Page toggle)
-    KeyE: 6,         // EDIT (Page 1 Mix -> Page 2 Pan -> Close)
+    KeyW: 3,         // SEL (Keyboard Explorer Page toggle)
+    KeyL: 5,         // LFO (Dual Per-Voice LFO Page toggle)
+    KeyE: 6,         // EDIT (LEVEL <-> PAN -> Close)
     Semicolon: 7,    // GLO right grid (GLOBAL CONFIG menu toggle)
     KeyH: 8,         // HOME
     Escape: 8,       // HOME
@@ -884,6 +851,25 @@ function bindComputerKeyboard() {
   });
 }
 
+let activeMidiOutputs = [];
+
+function flushMidiOutFromWasm() {
+  if (!uiWasm || typeof uiWasm.wasm_ui_pop_midi_out !== 'function') return;
+  for (let n = 0; n < 144; n++) {
+    const pk = uiWasm.wasm_ui_pop_midi_out() >>> 0;
+    if (pk === 0) break;
+    if (activeMidiOutputs.length === 0) continue;
+    const pkt = [(pk >>> 16) & 0xff, (pk >>> 8) & 0x7f, pk & 0x7f];
+    for (let i = 0; i < activeMidiOutputs.length; i++) {
+      try {
+        activeMidiOutputs[i].send(pkt);
+      } catch {
+        // Ignore transient WebMIDI port disconnect errors
+      }
+    }
+  }
+}
+
 async function initWebMidi() {
   const badge = document.getElementById('midi-status');
   if (!navigator.requestMIDIAccess) {
@@ -893,9 +879,6 @@ async function initWebMidi() {
 
   try {
     const midi = await navigator.requestMIDIAccess({ sysex: false });
-    const heldMidiBlackPads = new Set();
-    const heldMidiWhitePads = new Set();
-    const lastCcValues = new Int16Array(128).fill(-1);
 
     let midiDeviceCount = 0;
     let midiTimeOriginMs = -1;
@@ -910,164 +893,138 @@ async function initWebMidi() {
       badge.textContent = synced ? `${base} · ${bpm} BPM` : base;
     };
 
-    const handleMidiMessage = (ev) => {
-      if (!uiWasm || !ev.data || ev.data.length < 1) return;
-      const raw0 = ev.data[0];
+    const midiDataByteCount = (status) => {
+      const hi = status & 0xf0;
+      if (hi === 0xc0 || hi === 0xd0) return 1;
+      if (hi >= 0x80 && hi <= 0xe0) return 2;
+      if (status === 0xf1 || status === 0xf3) return 1;
+      if (status === 0xf2) return 2;
+      return 0;
+    };
 
-      // 1-byte MIDI System Real-Time Clock & Transport (USB, TRS interface, or BLE-MIDI)
-      if (raw0 >= 0xf8) {
-        if (raw0 === 0xf8 || raw0 === 0xfa || raw0 === 0xfb || raw0 === 0xfc) {
-          let tsSec = -1;
-          if (typeof ev.timeStamp === 'number' && ev.timeStamp >= 0) {
-            if (midiTimeOriginMs < 0 || ev.timeStamp < midiTimeOriginMs) {
-              midiTimeOriginMs = ev.timeStamp;
+    const computeMidiTimestampSec = (ev) => {
+      if (typeof ev.timeStamp === 'number' && ev.timeStamp >= 0) {
+        if (midiTimeOriginMs < 0 || ev.timeStamp < midiTimeOriginMs) {
+          midiTimeOriginMs = ev.timeStamp;
+        }
+        return ((ev.timeStamp - midiTimeOriginMs) * 0.001) % 64;
+      }
+      return -1;
+    };
+
+    const makeInputMidiHandler = () => {
+      let runningStatus = 0;
+      let inSysEx = false;
+      let status = 0;
+      let needed = 0;
+      let dCount = 0;
+      let d1 = 0;
+
+      return (ev) => {
+        if (!uiWasm || !ev.data || ev.data.length < 1) return;
+        const bytes = ev.data;
+        const len = bytes.length;
+        let sawChannelMsg = false;
+        let sawRealtimeMsg = false;
+
+        for (let i = 0; i < len; i++) {
+          const b = bytes[i];
+          // 1-byte System Real-Time (0xF8..0xFF) may interleave anywhere without disturbing state
+          if (b >= 0xf8) {
+            if (b === 0xf8 || b === 0xfa || b === 0xfb || b === 0xfc) {
+              uiWasm.wasm_ui_midi_realtime(b, computeMidiTimestampSec(ev));
+              sawRealtimeMsg = true;
             }
-            tsSec = ((ev.timeStamp - midiTimeOriginMs) * 0.001) % 64;
+            continue;
           }
-          uiWasm.wasm_ui_midi_realtime(raw0, tsSec);
+          if (b >= 0x80) {
+            dCount = 0;
+            if (b === 0xf0) {
+              inSysEx = true;
+              status = 0;
+              runningStatus = 0;
+              needed = 0;
+            } else if (b === 0xf7) {
+              inSysEx = false;
+              status = 0;
+              runningStatus = 0;
+              needed = 0;
+            } else if (b > 0xf0) {
+              inSysEx = false;
+              status = b;
+              runningStatus = 0;
+              needed = midiDataByteCount(b);
+            } else {
+              inSysEx = false;
+              status = b;
+              runningStatus = b;
+              needed = midiDataByteCount(b);
+            }
+            continue;
+          }
+          if (inSysEx) {
+            continue;
+          }
+          if (status === 0 && runningStatus >= 0x80 && runningStatus < 0xf0) {
+            status = runningStatus;
+            needed = midiDataByteCount(status);
+          }
+          if (status === 0 || needed === 0) {
+            continue;
+          }
+          if (needed === 1) {
+            if (status >= 0x80 && status < 0xf0) {
+              uiWasm.wasm_ui_midi_message(status, b, 0);
+              sawChannelMsg = true;
+            } else {
+              status = 0;
+              needed = 0;
+            }
+          } else if (dCount === 0) {
+            d1 = b;
+            dCount = 1;
+          } else {
+            dCount = 0;
+            if (status >= 0x80 && status < 0xf0) {
+              uiWasm.wasm_ui_midi_message(status, d1, b);
+              sawChannelMsg = true;
+            } else {
+              status = 0;
+              needed = 0;
+            }
+          }
+        }
+
+        if (sawChannelMsg) {
+          ensureAudioRunning();
+        }
+        if (sawChannelMsg || sawRealtimeMsg) {
           flushControlToWorklet();
+        }
+        if (sawRealtimeMsg) {
           renderMidiBadge();
         }
-        return;
-      }
-
-      if (ev.data.length < 2) return;
-
-      const status = ev.data[0] & 0xf0;
-      const msgCh = (ev.data[0] & 0x0f) + 1;
-      const cfgCh = uiPtrs ? Math.round(uiF32[uiPtrs.summary + WASM_SUMMARY.MIDI_CHANNEL_IN]) : 0;
-      const noteMode = uiPtrs ? Math.round(uiF32[uiPtrs.summary + WASM_SUMMARY.MIDI_NOTE_MODE]) : 0;
-      const d1 = ev.data[1];
-      const d2 = ev.data.length > 2 ? ev.data[2] : 0;
-
-      if (noteMode > 0 && status >= 0x80 && status < 0xf0) {
-        ensureAudioRunning();
-        uiWasm.wasm_ui_midi_message(ev.data[0], d1, d2);
-        flushControlToWorklet();
-        return;
-      }
-
-      const isNoteOff = status === 0x80 || (status === 0x90 && d2 === 0);
-      if (cfgCh > 0 && msgCh !== cfgCh && !isNoteOff) return;
-
-      ensureAudioRunning();
-
-      // Note On / Note Off across F3..G5 (MIDI 53..79)
-      if (status === 0x90 || status === 0x80) {
-        const pressed = status === 0x90 && d2 > 0;
-        const entry = MIDI_KEYBED_MAP[d1 - 53];
-        if (!entry) return;
-
-        if (entry.kind === 'black') {
-          uiWasm.wasm_ui_black_key(entry.idx, pressed ? 1 : 0);
-          const el = document.querySelector(`[data-black="${entry.idx}"]`);
-          if (el) el.classList.toggle('is-held', pressed);
-          if (pressed) {
-            heldMidiBlackPads.add(entry.idx);
-            const velP = clamp01(d2 / 127);
-            activeBlackPressures[entry.idx] = velP;
-            if (el) el.style.setProperty('--pressure', velP.toFixed(3));
-            uiWasm.wasm_ui_black_pressure(entry.idx, velP);
-          } else {
-            heldMidiBlackPads.delete(entry.idx);
-            activeBlackPressures[entry.idx] = 0;
-            if (el) el.style.setProperty('--pressure', '0');
-          }
-        } else {
-          uiWasm.wasm_ui_white_gate(entry.idx, pressed ? 1 : 0);
-          const el = document.querySelector(`[data-white="${entry.idx}"]`);
-          if (el) el.classList.toggle('is-held', pressed);
-          if (pressed) {
-            heldMidiWhitePads.add(entry.idx);
-            const velP = clamp01(d2 / 127);
-            activeWhitePressures[entry.idx] = velP;
-            if (el) el.style.setProperty('--pressure', velP.toFixed(3));
-            uiWasm.wasm_ui_white_pressure(entry.idx, velP);
-          } else {
-            heldMidiWhitePads.delete(entry.idx);
-            activeWhitePressures[entry.idx] = 0;
-            if (el) el.style.setProperty('--pressure', '0');
-          }
-        }
-        flushControlToWorklet();
-      } else if (status === 0xa0) {
-        // Polyphonic Key Pressure (Aftertouch per note) across all 27 keys
-        const entry = MIDI_KEYBED_MAP[d1 - 53];
-        if (!entry) return;
-        const p = clamp01(d2 / 127);
-        if (entry.kind === 'black') {
-          activeBlackPressures[entry.idx] = p;
-          const el = document.querySelector(`[data-black="${entry.idx}"]`);
-          if (el) el.style.setProperty('--pressure', p.toFixed(3));
-          uiWasm.wasm_ui_black_pressure(entry.idx, p);
-        } else {
-          activeWhitePressures[entry.idx] = p;
-          const el = document.querySelector(`[data-white="${entry.idx}"]`);
-          if (el) el.style.setProperty('--pressure', p.toFixed(3));
-          uiWasm.wasm_ui_white_pressure(entry.idx, p);
-        }
-        flushControlToWorklet();
-      } else if (status === 0xd0) {
-        // Channel Aftertouch -> applies to any held keybed pads
-        const p = clamp01(d1 / 127);
-        for (const bIdx of heldMidiBlackPads) {
-          activeBlackPressures[bIdx] = p;
-          const el = document.querySelector(`[data-black="${bIdx}"]`);
-          if (el) el.style.setProperty('--pressure', p.toFixed(3));
-          uiWasm.wasm_ui_black_pressure(bIdx, p);
-        }
-        for (const wIdx of heldMidiWhitePads) {
-          activeWhitePressures[wIdx] = p;
-          const el = document.querySelector(`[data-white="${wIdx}"]`);
-          if (el) el.style.setProperty('--pressure', p.toFixed(3));
-          uiWasm.wasm_ui_white_pressure(wIdx, p);
-        }
-        flushControlToWorklet();
-      } else if (status === 0xb0) {
-        // MIDI CC: CC 1 / 74 = Pressure, CC 7 = Master, CC 16..19 / 70..73 = KNOB1..4
-        if (d1 === 1 || d1 === 74) {
-          const p = clamp01(d2 / 127);
-          for (const bIdx of heldMidiBlackPads) {
-            activeBlackPressures[bIdx] = p;
-            const el = document.querySelector(`[data-black="${bIdx}"]`);
-            if (el) el.style.setProperty('--pressure', p.toFixed(3));
-            uiWasm.wasm_ui_black_pressure(bIdx, p);
-          }
-          for (const wIdx of heldMidiWhitePads) {
-            activeWhitePressures[wIdx] = p;
-            const el = document.querySelector(`[data-white="${wIdx}"]`);
-            if (el) el.style.setProperty('--pressure', p.toFixed(3));
-            uiWasm.wasm_ui_white_pressure(wIdx, p);
-          }
-          flushControlToWorklet();
-        } else if (d1 === 7) {
-          masterPotValue = clamp01(d2 / 127);
-          uiWasm.wasm_ui_master_pot(masterPotValue);
-          updateMasterVisual();
-          flushControlToWorklet();
-        } else if ((d1 >= 16 && d1 <= 19) || (d1 >= 70 && d1 <= 73) || d1 === 20 || d1 === 21) {
-          const encId =
-            d1 === 20 ? 0 : d1 === 21 ? 2 : 3 + (d1 >= 70 ? d1 - 70 : d1 - 16);
-          const prev = lastCcValues[d1];
-          lastCcValues[d1] = d2;
-          if (prev >= 0) {
-            let ticks = Math.round((d2 - prev) * 2.0);
-            if (ticks === 0 && d2 === 127 && prev === 127) ticks = 2;
-            else if (ticks === 0 && d2 === 0 && prev === 0) ticks = -2;
-            if (ticks !== 0) {
-              sendEncoderSteps(encId, ticks);
-            }
-          }
-        }
-      }
+      };
     };
+
+    const isDawControlPort = (name) => /\b(hui|mackie|mcu)\b/i.test(name || '');
 
     const bindInputs = () => {
       midiDeviceCount = 0;
       for (const input of midi.inputs.values()) {
-        input.onmidimessage = handleMidiMessage;
+        if (isDawControlPort(input.name)) {
+          input.onmidimessage = null;
+          continue;
+        }
+        input.onmidimessage = makeInputMidiHandler();
         midiDeviceCount++;
       }
+      const nextOutputs = [];
+      for (const output of midi.outputs.values()) {
+        if (isDawControlPort(output.name)) continue;
+        nextOutputs.push(output);
+      }
+      activeMidiOutputs = nextOutputs;
       renderMidiBadge();
     };
 
@@ -1103,6 +1060,7 @@ function startDisplayAndLedLoop() {
 
     uiWasm.wasm_ui_tick_and_render(dtSec);
     flushControlToWorklet();
+    flushMidiOutFromWasm();
     ctx.putImageData(imageData, 0, 0);
 
     const webAudioActive = Boolean((audioCtx && audioCtx.state === 'running') || audioStarting);

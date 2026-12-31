@@ -103,9 +103,9 @@
     {
       "id": "07-edit-thermal-drift",
       "category": "home",
-      "summary": "HOME Page 3 DRIFT showing 0% locked OSC 1 alongside 36%, 71% (focused), and 49% analog 1/f wander brackets.",
+      "summary": "HOME Page 3 DRIFT showing 0% locked OSC 1 alongside 36%, 71% (focused), and 49% real-time tuner pitch-drift traces.",
       "steps": [
-        { "op": "init_playing", "frames": 60 },
+        { "op": "init_playing", "frames": 30 },
         { "op": "set_voice", "voice": 1, "drift": 0.00 },
         { "op": "set_voice", "voice": 2, "drift": 0.36 },
         { "op": "set_voice", "voice": 3, "drift": 0.71 },
@@ -113,8 +113,9 @@
         { "op": "tap", "button": "Home" },
         { "op": "tap", "button": "Home" },
         { "op": "tap", "button": "Home" },
+        { "op": "step", "frames": 132 },
         { "op": "focus_knob", "knob": "Knob3" },
-        { "op": "step", "frames": 24 }
+        { "op": "step", "frames": 20 }
       ],
       "checks": { "min_lit_px": 4000, "max_lit_px": 40000, "pure_bw": true }
     },
@@ -184,7 +185,7 @@
     {
       "id": "13-global-config-menu",
       "category": "system",
-      "summary": "GLOBAL CONFIG flat list menu (row 1 / 9: Output Routing, Key Sensitivity, Mute Mode, Scene Mode, MIDI Clock/Transport In).",
+      "summary": "GLOBAL CONFIG list menu (rows 1-5 of 7: Output Routing, Key Sensitivity, Mute Mode, Scene Mode, MIDI -> CONFIG >).",
       "steps": [
         { "op": "init_playing", "frames": 30 },
         { "op": "tap", "button": "GloRight" },

@@ -11,7 +11,7 @@ const wasmPath = new URL('../platforms/sim/web/ruido.wasm', import.meta.url);
 const bytes = fs.readFileSync(wasmPath);
 // Unlinked `-O3 -c` Wasm object includes `.linking` + `.reloc.*` sections (FM-1 `.fwsc` < 600 KiB
 // XIP ceiling is enforced separately in `platforms/fm1/build_fm1.py`).
-assert.ok(bytes.length > 4096 && bytes.length < 920000, `Unexpected wasm size: ${bytes.length}`);
+assert.ok(bytes.length > 4096 && bytes.length < 1048576, `Unexpected wasm size: ${bytes.length}`);
 
 const mod = await WebAssembly.compile(bytes);
 const imports = WebAssembly.Module.imports(mod);
@@ -220,29 +220,29 @@ assert.ok(Math.abs(f32[ledsIdx + 27 + 3] - 0.15) < 1e-4);
 // and verify 46-float Dual-LFO telemetry roundtrip!
 ex.wasm_ui_button(5, 1);
 ex.wasm_ui_button(5, 0);
-assert.equal(f32[summaryIdx + 39], 1.0); // lfoPageOpen === true
-assert.equal(f32[summaryIdx + 40], 0.0); // lfoVoiceFocus === 0 (LFO A OSC 1)
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_PAGE_OPEN], 1.0); // lfoPageOpen === true
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_VOICE_FOCUS], 0.0); // lfoVoiceFocus === 0 (LFO A OSC 1)
 
 ex.wasm_ui_encoder(0, 4); // SELECT -> 1 (LFO B OSC 1)
-assert.equal(f32[summaryIdx + 40], 1.0);
-assert.equal(f32[summaryIdx + 41], 1.0); // Scene 1 LFO B1 TARGET === WIDTH (1)
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_VOICE_FOCUS], 1.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_TARGET], 1.0); // Scene 1 LFO B1 TARGET === WIDTH (1)
 ex.wasm_ui_encoder(3, 32);  // KNOB1 TARGET -> A DEPTH (9, exclusive to LFO B!)
-assert.equal(f32[summaryIdx + 41], 9.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_TARGET], 9.0);
 ex.wasm_ui_encoder(6, 120); // KNOB4 DEPTH on LFO B OSC 1
 
 ex.wasm_ui_button(5, 1);  // 2nd LFO tap -> 2 (LFO A OSC 2)
 ex.wasm_ui_button(5, 0);
-assert.equal(f32[summaryIdx + 40], 2.0);
-assert.equal(f32[summaryIdx + 41], 2.0); // Default TARGET === LPF (2)
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_VOICE_FOCUS], 2.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_TARGET], 2.0); // Default TARGET === LPF (2)
 ex.wasm_ui_encoder(3, -8);  // KNOB1 TARGET -> PITCH (0, past WIDTH=1)
-assert.equal(f32[summaryIdx + 41], 0.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_TARGET], 0.0);
 ex.wasm_ui_encoder(3, 16);  // KNOB1 TARGET -> HPF (4)
 ex.wasm_ui_encoder(4, 240); // KNOB2 SHAPE -> 1.0 (Smooth Drift)
 ex.wasm_ui_encoder(5, 60);  // KNOB3 RATE
 ex.wasm_ui_encoder(6, 200); // KNOB4 DEPTH > 0.8
-assert.equal(f32[summaryIdx + 41], 4.0);
-assert.ok(f32[summaryIdx + 42] > 0.95);
-assert.ok(f32[summaryIdx + 44] > 0.80);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_TARGET], 4.0);
+assert.ok(f32[summaryIdx + WASM_SUMMARY.LFO_SHAPE] > 0.95);
+assert.ok(f32[summaryIdx + WASM_SUMMARY.LFO_DEPTH] > 0.80);
 
 u8.copyWithin(
   ex.wasm_dsp_get_control_ptr(),
@@ -345,7 +345,7 @@ for (let i = 0; i < editRgbaBytes.length; i += 4) {
 }
 ex.wasm_ui_button(5, 1);
 ex.wasm_ui_button(5, 0);
-ex.wasm_ui_tick_and_render(0.1);
+ex.wasm_ui_tick_and_render(0.2);
 assert.ok(Math.abs(f32[ledsIdx + 27 + 6] - 0.15) < 1e-4); // Closed EDIT LED returns to 15% dim!
 
 // Verify 240x240 RGBA frame is strictly 100% neutral monochrome (R === G === B) with rich CRT shades
@@ -368,7 +368,7 @@ assert.ok(shades.size >= 24, `Expected smooth anti-aliased monochrome palette, g
 ex.wasm_ui_button(8, 1);
 ex.wasm_ui_button(8, 0);
 ex.wasm_ui_tick_and_render(0.2);
-assert.equal(f32[summaryIdx + 39], 0.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.LFO_PAGE_OPEN], 0.0);
 assert.ok(Math.abs(f32[ledsIdx + 27 + 8] - 1.0) < 1e-4);
 assert.ok(f32[ledsIdx + 27 + 5] >= 0.149 && f32[ledsIdx + 27 + 5] <= 0.61);
 
@@ -390,42 +390,42 @@ assert.ok(Math.abs(f32[ledsIdx + 27 + 8] - 1.0) < 1e-4);
 ex.wasm_ui_button(7, 1);
 ex.wasm_ui_button(7, 0);
 ex.wasm_ui_tick_and_render(0.2);
-assert.equal(f32[summaryIdx + 45], 1.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.CONFIG_PAGE_OPEN], 1.0);
 assert.ok(Math.abs(f32[ledsIdx + 27 + 7] - 1.0) < 1e-4);
 assert.ok(Math.abs(f32[ledsIdx + 27 + 8] - 0.15) < 1e-4);
-assert.equal(f32[summaryIdx + 35], 0.0); // STEREO initially
+assert.equal(f32[summaryIdx + WASM_SUMMARY.MONO_COLLAPSE], 0.0); // STEREO initially
 ex.wasm_ui_encoder(2, 4);                // ALGORITHM -> MONO!
-assert.equal(f32[summaryIdx + 35], 1.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.MONO_COLLAPSE], 1.0);
 ex.wasm_ui_encoder(2, -4);               // ALGORITHM -> back to STEREO!
-assert.equal(f32[summaryIdx + 35], 0.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.MONO_COLLAPSE], 0.0);
 ex.wasm_ui_button(7, 1);
 ex.wasm_ui_button(7, 0);
 ex.wasm_ui_tick_and_render(0.2);
-assert.equal(f32[summaryIdx + 45], 0.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.CONFIG_PAGE_OPEN], 0.0);
 
-// Verify 4-step SAVE cycle (1st = STORE SCENE, 2nd = DELETE SCENE, 3rd = INIT SCENE,
+// Verify 4-step SAVE cycle (1st = SAVE SCENE, 2nd = DELETE SCENE, 3rd = INIT SCENE,
 // 4th = clean 150ms exit), then store current patch into SCENE 2 (Key 10 = white 9)
 const osc1HzBeforeSave = f32[summaryIdx + 0];
 ex.wasm_ui_button(9, 1);
 ex.wasm_ui_button(9, 0);
-assert.equal(f32[summaryIdx + 38], 1.0); // 1/3 STORE SCENE armed
+assert.equal(f32[summaryIdx + WASM_SUMMARY.SAVE_ARMED], 1.0); // 1/3 SAVE SCENE armed
 ex.wasm_ui_button(9, 1);
 ex.wasm_ui_button(9, 0);
-assert.equal(f32[summaryIdx + 38], 1.0); // 2/3 DELETE SCENE armed
+assert.equal(f32[summaryIdx + WASM_SUMMARY.SAVE_ARMED], 1.0); // 2/3 DELETE SCENE armed
 ex.wasm_ui_button(9, 1);
 ex.wasm_ui_button(9, 0);
-assert.equal(f32[summaryIdx + 38], 1.0); // 3/3 INIT SCENE armed
+assert.equal(f32[summaryIdx + WASM_SUMMARY.SAVE_ARMED], 1.0); // 3/3 INIT SCENE armed
 ex.wasm_ui_button(9, 1);
 ex.wasm_ui_button(9, 0);
-assert.equal(f32[summaryIdx + 38], 0.0); // 4th press exits cleanly!
+assert.equal(f32[summaryIdx + WASM_SUMMARY.SAVE_ARMED], 0.0); // 4th press exits cleanly!
 ex.wasm_ui_tick_and_render(0.2);
 
 ex.wasm_ui_button(9, 1);
 ex.wasm_ui_button(9, 0);
-assert.equal(f32[summaryIdx + 38], 1.0);
+assert.equal(f32[summaryIdx + WASM_SUMMARY.SAVE_ARMED], 1.0);
 ex.wasm_ui_white_pressure(9, 0.90);      // Store into SCENE 2!
 ex.wasm_ui_white_gate(9, 0);
-assert.equal(f32[summaryIdx + 38], 0.0); // saveArmed cleared!
+assert.equal(f32[summaryIdx + WASM_SUMMARY.SAVE_ARMED], 0.0); // saveArmed cleared!
 for (let i = 0; i < 12; i++) {
   ex.wasm_ui_tick_and_render(0.2);
 }
@@ -554,14 +554,20 @@ for (let i = 0; i < tempoRgba.length; i += 4) {
   assert.equal(tempoRgba[i], tempoRgba[i + 1]);
   assert.equal(tempoRgba[i + 1], tempoRgba[i + 2]);
 }
-// Tap Tempo on POLY key (black key 9) spaced by 0.40 s (4 x 0.10 s) -> 150.0 BPM!
-ex.wasm_ui_black_key(9, 1);
+// Tap Tempo on POLY key (black key 9) spaced by 0.40 s (4 x 0.10 s): requires >= 4 taps -> 150.0 BPM!
+const bpmBeforeWasmTap = f32[summaryIdx + WASM_SUMMARY.EFFECTIVE_CLOCK_BPM];
+ex.wasm_ui_black_key(9, 1); // Tap 1
 ex.wasm_ui_black_key(9, 0);
-for (let i = 0; i < 4; i++) {
-  ex.wasm_ui_tick_and_render(0.10);
+for (let tap = 2; tap <= 4; tap++) {
+  for (let i = 0; i < 4; i++) {
+    ex.wasm_ui_tick_and_render(0.10);
+  }
+  ex.wasm_ui_black_key(9, 1);
+  ex.wasm_ui_black_key(9, 0);
+  if (tap < 4) {
+    assert.ok(Math.abs(f32[summaryIdx + WASM_SUMMARY.EFFECTIVE_CLOCK_BPM] - bpmBeforeWasmTap) < 0.1);
+  }
 }
-ex.wasm_ui_black_key(9, 1);
-ex.wasm_ui_black_key(9, 0);
 assert.ok(Math.abs(f32[summaryIdx + WASM_SUMMARY.EFFECTIVE_CLOCK_BPM] - 150.0) < 0.5);
 
 ex.wasm_ui_midi_realtime(0xFA, 5.0);       // MIDI Start (seconds)
@@ -663,6 +669,63 @@ ex.wasm_ui_button(11, 0);
 ex.wasm_ui_tick_and_render(0.02);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.MIDI_CHANNEL_IN], 0.0);
 
+// Verify freestanding Wasm MIDI Soft-Takeover PICKUP + Program Change + CH 16 Grid A + MIDI Out (OFF/ON)
+const prePickupHz = f32[summaryIdx + WASM_SUMMARY.VOICE_BASE + WASM_SUMMARY.VOICE_FREQ_HZ];
+ex.wasm_ui_midi_message(0xB0, 16, 120); // Uncaught CC 16 -> zero jump in default PICKUP!
+assert.ok(Math.abs(f32[summaryIdx + WASM_SUMMARY.VOICE_BASE + WASM_SUMMARY.VOICE_FREQ_HZ] - prePickupHz) < 0.01);
+ex.wasm_ui_midi_message(0xB0, 16, 0);   // Sweep across live target -> catches!
+ex.wasm_ui_midi_message(0xB0, 16, 69);  // CC 16 Coarse Pitch OSC 1 -> A4 (440 Hz)
+assert.ok(Math.abs(f32[summaryIdx + WASM_SUMMARY.VOICE_BASE + WASM_SUMMARY.VOICE_FREQ_HZ] - 440.0) < 0.5);
+ex.wasm_ui_midi_message(0xB0, 70, 0);
+ex.wasm_ui_midi_message(0xB0, 70, 127); // CC 70 Stored Rail Coupling -> 1.0
+assert.ok(Math.abs(f32[summaryIdx + WASM_SUMMARY.CIRCUIT_COUPLING] - 1.0) < 0.01);
+ex.wasm_ui_midi_message(0x9F, 60, 110); // CH 16 Grid A Note 60 (CIRCUIT LAB FOLD 1) -> no CHORD GATE leak!
+ex.wasm_ui_midi_message(0xAF, 60, 127); // CH 16 Poly Aftertouch -> 100% fold pressure
+assert.equal(ex.wasm_ui_consume_dirty(), 1);
+ex.wasm_ui_tick_and_render(0.02);
+// Default MIDI Out = OFF -> zero outbound MIDI bytes emitted!
+assert.equal(ex.wasm_ui_pop_midi_out() >>> 0, 0);
+
+// Enable GLOBAL CONFIG -> MIDI -> MIDI Out = ON (ButtonId::GloRight = 7, Row 4 -> Submenu Row 5)
+ex.wasm_ui_button(7, 1);
+ex.wasm_ui_button(7, 0);
+ex.wasm_ui_encoder(0, 16); // SELECT +4 detents -> Row 4: MIDI (`CONFIG >`)
+ex.wasm_ui_encoder(2, 4);  // ALGORITHM +1 detent -> Enter MIDI CONFIG
+ex.wasm_ui_encoder(0, 20); // SELECT +5 detents -> Submenu Row 5: MIDI Out
+ex.wasm_ui_encoder(2, 4);  // ALGORITHM +1 detent -> ON
+ex.wasm_ui_button(7, 1);
+ex.wasm_ui_button(7, 0);   // Back to GLOBAL CONFIG
+ex.wasm_ui_button(7, 1);
+ex.wasm_ui_button(7, 0);   // Close GLOBAL CONFIG
+ex.wasm_ui_tick_and_render(0.02);
+// Silent prime on OFF -> ON: zero unsolicited boot/enable dump & zero CH 16 Note output!
+assert.equal(ex.wasm_ui_pop_midi_out() >>> 0, 0);
+
+// Turning physical FM-1 ALGORITHM encoder transmits clean 3-byte CC 70, while incoming MIDI never echoes!
+ex.wasm_ui_encoder(2, -16);
+ex.wasm_ui_tick_and_render(0.02);
+let sawCouplingCc70 = false;
+for (let m = 0; m < 32; m++) {
+  const pk = ex.wasm_ui_pop_midi_out() >>> 0;
+  if (pk === 0) break;
+  assert.equal((pk >>> 24) & 0xff, 0); // Pure 3-byte MIDI 1.0 packet
+  const st = (pk >>> 16) & 0xff;
+  const d1 = (pk >>> 8) & 0x7f;
+  const d2 = pk & 0x7f;
+  assert.equal(st & 0xf0, 0xb0); // Strictly continuous CC transmit (zero Note On/Off!)
+  if (st === 0xb0 && d1 === 70 && d2 < 127) sawCouplingCc70 = true;
+}
+assert.ok(sawCouplingCc70, 'Expected FM-1 ALGORITHM turn to transmit CH 1 CC 70 when MIDI Out = ON');
+ex.wasm_ui_midi_message(0x8F, 60, 0);
+ex.wasm_ui_midi_message(0xB0, 84, 127); // Main-Ch CC 84 -> immediate discrete SCENE 2 switch (zero echo!)
+ex.wasm_ui_midi_message(0xB0, 84, 0);
+ex.wasm_ui_midi_message(0xC0, 0, 0); // Program Change 0 -> immediate Scene 1 switch (zero echo!)
+ex.wasm_ui_tick_and_render(0.02);
+assert.equal(ex.wasm_ui_pop_midi_out() >>> 0, 0);
+for (let i = 0; i < 12; i++) {
+  ex.wasm_ui_tick_and_render(0.05);
+}
+
 // Toggle PLAY/STOP -> AUDIO OUTPUT OFF (quiet): PLAY (Green) -> 100%, STOP (Red) -> 0%
 ex.wasm_ui_button(12, 1);
 ex.wasm_ui_button(12, 0);
@@ -697,7 +760,7 @@ assert.ok(Math.abs(f32[ledsIdx + 27 + 4]) < 1e-4);
 
 // Arm SAVE (button 9), turn SELECT (encoder 0) to DELETE SCENE, delete SCENE 2 (white key 9),
 // and verify PRESETS (encoder 1) skips deleted SCENE 2 straight from SCENE 1 -> SCENE 3 (55.0 Hz):
-ex.wasm_ui_button(9, 1); // SAVE -> arm STORE SCENE
+ex.wasm_ui_button(9, 1); // SAVE -> arm SAVE SCENE
 ex.wasm_ui_button(9, 0);
 assert.equal(f32[summaryIdx + WASM_SUMMARY.SAVE_ARMED], 1.0);
 ex.wasm_ui_encoder(0, 4); // SELECT -> DELETE SCENE

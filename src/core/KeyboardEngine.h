@@ -32,11 +32,42 @@ class KeyboardEngine {
 
     void clearShiftNotices() noexcept { shiftModelSeq_ = 0u; }
     void clearKeyHold() noexcept;
+    void toggleKeyHoldFromMidi() noexcept;
+    void triggerTapTempoFromMidi() noexcept { tapTempoEvent_ = true; }
+    uint16_t allocatePressSeq() noexcept { return nextPressSeq(); }
+    uint16_t latestActiveLiveSeq() const noexcept;
+    bool hasActiveEffectivePads() const noexcept;
+
+    void setMidiMuteGate(uint8_t voiceIdx, bool pressed) noexcept;
+    void setMidiSoloGate(uint8_t voiceIdx, bool pressed) noexcept;
+
+    void setMidiPadOverlay(const std::array<uint16_t, kNumTopMacroKeys>& liveBlackQ16,
+                           const std::array<uint16_t, kMuteWhiteKeyBase>& liveWhiteQ16,
+                           const std::array<uint16_t, kNumTopMacroKeys>& liveBlackSeq,
+                           const std::array<uint16_t, kMuteWhiteKeyBase>& liveWhiteSeq,
+                           uint16_t liveBlackMask, uint16_t liveWhiteMask,
+                           const std::array<uint16_t, kNumTopMacroKeys>& latBlackQ16,
+                           const std::array<uint16_t, kMuteWhiteKeyBase>& latWhiteQ16,
+                           uint16_t latBlackMask, uint16_t latWhiteMask) noexcept {
+        midiBlackPressureQ16_ = liveBlackQ16;
+        midiWhitePressureQ16_ = liveWhiteQ16;
+        midiBlackSeq_ = liveBlackSeq;
+        midiWhiteSeq_ = liveWhiteSeq;
+        midiBlackMask_ = static_cast<uint16_t>(liveBlackMask & 0x00FFu);
+        midiWhiteMask_ = static_cast<uint16_t>(liveWhiteMask & 0x0FFFu);
+        midiLatBlackPressureQ16_ = latBlackQ16;
+        midiLatWhitePressureQ16_ = latWhiteQ16;
+        midiLatBlackMask_ = static_cast<uint16_t>(latBlackMask & 0x00FFu);
+        midiLatWhiteMask_ = static_cast<uint16_t>(latWhiteMask & 0x0FFFu);
+    }
 
     bool anyKeyHeld() const noexcept { return (heldBlackMask_ != 0u) || (heldWhiteMask_ != 0u); }
-    bool isShiftHeld() const noexcept {
+    bool isPhysicalShiftHeld() const noexcept {
         return (heldBlackMask_ & static_cast<uint16_t>(1u << kShiftBlackKeyIdx)) != 0u;
     }
+    bool isShiftHeld() const noexcept { return isPhysicalShiftHeld() || midiShiftHeld_; }
+    void setMidiShiftHeld(bool held) noexcept { midiShiftHeld_ = held; }
+    bool isMidiShiftHeld() const noexcept { return midiShiftHeld_; }
     bool isKeyHoldLatched() const noexcept { return holdActive_; }
     bool isLatchMuted(uint8_t voiceIdx) const noexcept {
         return voiceIdx < kNumOscillators && config_.muteMode == KeySwitchMode::Latching &&
@@ -48,6 +79,64 @@ class KeyboardEngine {
         }
         latch_.muteMask &= static_cast<uint8_t>(~(1u << voiceIdx));
         latch_.preSoloValid = false;
+        return true;
+    }
+    uint8_t activeMuteSwitchMask() const noexcept {
+        if (config_.muteMode == KeySwitchMode::Latching) {
+            return static_cast<uint8_t>(
+                (latch_.preSoloValid ? latch_.preSoloMuteMask : latch_.muteMask) & 0x0Fu);
+        }
+        uint8_t m = static_cast<uint8_t>((midiMuteHeldMask_ | ccMuteHeldMask_) & 0x0Fu);
+        for (uint8_t v = 0u; v < kNumOscillators; ++v) {
+            const uint16_t bit = static_cast<uint16_t>(1u << (kMuteWhiteKeyBase + v));
+            if ((heldWhiteMask_ & bit) != 0u && (shiftSwallowedWhiteMask_ & bit) == 0u) {
+                m |= static_cast<uint8_t>(1u << v);
+            }
+        }
+        return m;
+    }
+    uint8_t activeSoloLedMask() const noexcept {
+        if (config_.muteMode == KeySwitchMode::Latching) {
+            return latch_.preSoloValid ? static_cast<uint8_t>((~latch_.muteMask) & 0x0Fu) : 0u;
+        }
+        const uint8_t s = static_cast<uint8_t>(
+            ((isShiftHeld() ? shiftSoloHeldMask_ : 0u) | midiSoloHeldMask_ | ccSoloHeldMask_) &
+            0x0Fu);
+        return static_cast<uint8_t>(s & ~(midiMuteHeldMask_ | ccMuteHeldMask_));
+    }
+    bool clearOrToggleAllMutes() noexcept {
+        if (config_.muteMode == KeySwitchMode::Latching) {
+            if (latch_.preSoloValid && (latch_.preSoloMuteMask & 0x0Fu) != 0u) {
+                latch_.preSoloMuteMask = 0u;
+                return false;
+            }
+            latch_.preSoloValid = false;
+            const bool anyMuted = (latch_.muteMask & 0x0Fu) != 0u;
+            latch_.muteMask = anyMuted ? 0u : 0x0Fu;
+            return !anyMuted;
+        }
+        ccSoloHeldMask_ = 0u;
+        const bool anyMuted = (ccMuteHeldMask_ & 0x0Fu) != 0u;
+        ccMuteHeldMask_ = anyMuted ? 0u : 0x0Fu;
+        return !anyMuted;
+    }
+    bool clearOrToggleAllSolos(uint8_t fallbackVoice) noexcept {
+        if (activeSoloLedMask() != 0u) {
+            ccSoloHeldMask_ = 0u;
+            if (config_.muteMode == KeySwitchMode::Latching && latch_.preSoloValid) {
+                latch_.muteMask = latch_.preSoloMuteMask;
+                latch_.preSoloValid = false;
+            }
+            return false;
+        }
+        const uint8_t bit = static_cast<uint8_t>(1u << (fallbackVoice & 3u));
+        if (config_.muteMode == KeySwitchMode::Latching) {
+            latch_.preSoloMuteMask = latch_.muteMask;
+            latch_.preSoloValid = true;
+            latch_.muteMask = static_cast<uint8_t>((~bit) & 0x0Fu);
+        } else {
+            ccSoloHeldMask_ = bit;
+        }
         return true;
     }
     uint8_t modeWipeQ8() const noexcept {
@@ -115,17 +204,28 @@ class KeyboardEngine {
         }
         for (size_t i = 0u; i < kNumTopMacroKeys; ++i) {
             const uint16_t bit = static_cast<uint16_t>(1u << i);
-            if (isBlackHeld(i) && (shiftSwallowedBlackMask_ & bit) == 0u) {
-                out[i] = static_cast<uint8_t>(
-                    (static_cast<uint32_t>(blackPressureQ16_[i]) * 255u + 32767u) / 65535u);
+            const bool phys = isBlackHeld(i) && (shiftSwallowedBlackMask_ & bit) == 0u;
+            const bool midi = (midiBlackMask_ & bit) != 0u;
+            if (phys || midi) {
+                uint16_t q = phys ? blackPressureQ16_[i] : 0u;
+                if (midi && midiBlackPressureQ16_[i] > q) {
+                    q = midiBlackPressureQ16_[i];
+                }
+                out[i] = static_cast<uint8_t>((static_cast<uint32_t>(q) * 255u + 32767u) / 65535u);
                 outHeldPadMask20 |= (1u << i);
             }
         }
         for (size_t w = 0u; w < kMuteWhiteKeyBase; ++w) {
             const uint16_t bit = static_cast<uint16_t>(1u << w);
-            if (isWhiteHeld(w) && (shiftSwallowedWhiteMask_ & bit) == 0u) {
-                out[kNumTopMacroKeys + w] = static_cast<uint8_t>(
-                    (static_cast<uint32_t>(whitePressureQ16_[w]) * 255u + 32767u) / 65535u);
+            const bool phys = isWhiteHeld(w) && (shiftSwallowedWhiteMask_ & bit) == 0u;
+            const bool midi = (midiWhiteMask_ & bit) != 0u;
+            if (phys || midi) {
+                uint16_t q = phys ? whitePressureQ16_[w] : 0u;
+                if (midi && midiWhitePressureQ16_[w] > q) {
+                    q = midiWhitePressureQ16_[w];
+                }
+                out[kNumTopMacroKeys + w] =
+                    static_cast<uint8_t>((static_cast<uint32_t>(q) * 255u + 32767u) / 65535u);
                 outHeldPadMask20 |= (1u << (kNumTopMacroKeys + w));
             }
         }
@@ -184,10 +284,22 @@ class KeyboardEngine {
     std::array<uint16_t, kMuteWhiteKeyBase> latchedWhitePressureQ16_{};
     std::array<uint16_t, kNumTopMacroKeys> loopBlackPressureQ16_{};
     std::array<uint16_t, kMuteWhiteKeyBase> loopWhitePressureQ16_{};
+    std::array<uint16_t, kNumTopMacroKeys> midiBlackPressureQ16_{};
+    std::array<uint16_t, kMuteWhiteKeyBase> midiWhitePressureQ16_{};
+    std::array<uint16_t, kNumTopMacroKeys> midiBlackSeq_{};
+    std::array<uint16_t, kMuteWhiteKeyBase> midiWhiteSeq_{};
+    std::array<uint16_t, kNumTopMacroKeys> midiLatBlackPressureQ16_{};
+    std::array<uint16_t, kMuteWhiteKeyBase> midiLatWhitePressureQ16_{};
+    std::array<uint16_t, kNumOscillators> midiMuteSeq_{};
+    std::array<uint16_t, kNumOscillators> midiSoloSeq_{};
     uint16_t latchedBlackMask_ = 0u;
     uint16_t latchedWhiteMask_ = 0u;
     uint16_t loopBlackMask_ = 0u;
     uint16_t loopWhiteMask_ = 0u;
+    uint16_t midiBlackMask_ = 0u;
+    uint16_t midiWhiteMask_ = 0u;
+    uint16_t midiLatBlackMask_ = 0u;
+    uint16_t midiLatWhiteMask_ = 0u;
     uint16_t repressBlackMask_ = 0u;
     uint16_t repressWhiteMask_ = 0u;
 
@@ -200,11 +312,16 @@ class KeyboardEngine {
     int16_t unassignedChannelEvent_ = -1;
     uint8_t shiftSceneMask_ = 0u;
     uint8_t shiftSoloHeldMask_ = 0u;
+    uint8_t midiMuteHeldMask_ = 0u;
+    uint8_t midiSoloHeldMask_ = 0u;
+    uint8_t ccMuteHeldMask_ = 0u;
+    uint8_t ccSoloHeldMask_ = 0u;
     int8_t shiftModelEvent_ = -1;
     bool holdActive_ = false;
     bool holdToggledEvent_ = false;
     bool tapTempoEvent_ = false;
     bool midiClockSynced_ = false;
+    bool midiShiftHeld_ = false;
 
     KeyboardLatchState latch_{};
     GlobalConfigState config_{};

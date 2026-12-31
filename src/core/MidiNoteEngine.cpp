@@ -27,8 +27,8 @@ void MidiNoteEngine::clearControllers() noexcept {
     voiceChAt7_.fill(0u);
     voicePolyAt7_.fill(0u);
     voiceDecayCc72_.fill(baseDecayCc72_);
-    ccRailCoupling7_ = 0u;
     ccFilterScream7_ = 0u;
+    ccHighPassSweep7_ = 0u;
     ccLowPassDrop7_ = 0u;
 }
 
@@ -46,6 +46,13 @@ void MidiNoteEngine::clearSession() noexcept {
     noteSessionActive_ = 0u;
     clearNotesAndGates();
     clearControllers();
+}
+
+bool MidiNoteEngine::resetPerformanceControllers() noexcept {
+    pedalMask_ = 0u;
+    sustainedMask_ = 0u;
+    clearControllers();
+    return true;
 }
 
 void MidiNoteEngine::syncConfig(const GlobalConfigState& config) noexcept {
@@ -115,10 +122,13 @@ float MidiNoteEngine::cc72ToDecaySec(uint8_t value) noexcept {
 }
 
 bool MidiNoteEngine::onMidiMessage(uint8_t statusByte, uint8_t data1, uint8_t data2) noexcept {
-    if (mode_ == MidiNoteMode::ClockOnly || statusByte < 0x80u || statusByte >= 0xF0u) {
+    if (statusByte < 0x80u || statusByte >= 0xF0u) {
         return false;
     }
     const uint8_t type = static_cast<uint8_t>(statusByte & 0xF0u);
+    if (mode_ == MidiNoteMode::ClockOnly && type != 0xB0u) {
+        return false;
+    }
     const uint8_t ch = static_cast<uint8_t>(statusByte & 0x0Fu);
     const uint8_t d1 = static_cast<uint8_t>(data1 & 0x7Fu);
     const uint8_t d2 = static_cast<uint8_t>(data2 & 0x7Fu);
@@ -370,6 +380,28 @@ bool MidiNoteEngine::handlePitchBend(uint8_t ch, uint8_t lsb, uint8_t msb) noexc
 }
 
 bool MidiNoteEngine::handleControlChange(uint8_t ch, uint8_t cc, uint8_t value) noexcept {
+    if (mode_ == MidiNoteMode::ClockOnly) {
+        if (!channelMatchesSingle(ch) && cc != 121u) {
+            return false;
+        }
+        switch (cc) {
+        case 71u:
+            ccFilterScream7_ = value;
+            return true;
+        case 73u:
+            ccHighPassSweep7_ = static_cast<uint8_t>(value & 0x7Fu);
+            return true;
+        case 74u:
+            ccLowPassDrop7_ = static_cast<uint8_t>(127u - (value & 0x7Fu));
+            return true;
+        case 121u:
+            clearControllers();
+            return true;
+        default:
+            return false;
+        }
+    }
+
     const bool isFourCh = (mode_ == MidiNoteMode::FourChGate);
     size_t targetV = 0u;
     if (isFourCh) {
@@ -406,9 +438,6 @@ bool MidiNoteEngine::handleControlChange(uint8_t ch, uint8_t cc, uint8_t value) 
         }
         return true;
     }
-    case 70u:
-        ccRailCoupling7_ = value;
-        return true;
     case 71u:
         ccFilterScream7_ = value;
         return true;
@@ -418,6 +447,9 @@ bool MidiNoteEngine::handleControlChange(uint8_t ch, uint8_t cc, uint8_t value) 
         } else {
             voiceDecayCc72_.fill(value);
         }
+        return true;
+    case 73u:
+        ccHighPassSweep7_ = static_cast<uint8_t>(value & 0x7Fu);
         return true;
     case 74u:
         ccLowPassDrop7_ = static_cast<uint8_t>(127u - (value & 0x7Fu));
@@ -444,15 +476,15 @@ bool MidiNoteEngine::handleControlChange(uint8_t ch, uint8_t cc, uint8_t value) 
 
 void MidiNoteEngine::apply(EngineControlState& state) const noexcept {
     MidiControlState out{};
+    constexpr float kInv127 = 1.0f / 127.0f;
+    out.ccFilterScream = static_cast<float>(ccFilterScream7_) * kInv127;
+    out.ccHighPassSweep = static_cast<float>(ccHighPassSweep7_) * kInv127;
+    out.ccLowPassDrop = static_cast<float>(ccLowPassDrop7_) * kInv127;
     if (mode_ == MidiNoteMode::ClockOnly) {
         state.midi = out;
         return;
     }
 
-    constexpr float kInv127 = 1.0f / 127.0f;
-    out.ccRailCoupling = static_cast<float>(ccRailCoupling7_) * kInv127;
-    out.ccFilterScream = static_cast<float>(ccFilterScream7_) * kInv127;
-    out.ccLowPassDrop = static_cast<float>(ccLowPassDrop7_) * kInv127;
     out.voiceStrikeSeq = voiceStrikeSeq_;
 
     for (size_t v = 0u; v < kNumOscillators; ++v) {
